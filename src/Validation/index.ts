@@ -1,19 +1,24 @@
 import { z } from "zod";
 import { states, priorities } from "@/Contract";
 const text = z.string().trim().max(100);
+const title = text.min(5);
 const priority = z.enum(priorities);
 export const create = z.strictObject({
-  title: text.min(5),
+  title,
   priority: priority.default("Media"),
 });
 export const change = z.union([
+  z.strictObject({ comment: text }),
   z.strictObject({ priority }),
+  z.strictObject({ title, priority: priority.optional() }),
   z.strictObject({
     status: z.literal(states[1]),
+    title: title.optional(),
     priority: priority.optional(),
   }),
   z.strictObject({
     status: z.literal(states[2]),
+    title: title.optional(),
     priority: priority.optional(),
     comment: text.optional(),
   }),

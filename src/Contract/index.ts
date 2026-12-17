@@ -3,7 +3,7 @@ export const priorities = ["Baja", "Media", "Alta"] as const;
 export type Priority = (typeof priorities)[number];
 export type Task = {
   id: number;
-  readonly title: string;
+  title: string;
   readonly createdAt: string;
   priority: Priority;
   status: (typeof states)[number];
@@ -21,9 +21,21 @@ export type TaskPage = {
   };
 };
 export type Change =
-  | { priority: Priority; status?: never; comment?: never }
-  | { status: "En proceso"; priority?: Priority; comment?: never }
-  | { status: "Completada"; priority?: Priority; comment?: string };
+  | { comment: string; title?: never; priority?: never; status?: never }
+  | { priority: Priority; title?: never; status?: never; comment?: never }
+  | { title: string; priority?: Priority; status?: never; comment?: never }
+  | {
+      status: "En proceso";
+      title?: string;
+      priority?: Priority;
+      comment?: never;
+    }
+  | {
+      status: "Completada";
+      title?: string;
+      priority?: Priority;
+      comment?: string;
+    };
 export interface Repository {
   list(owner: string): Task[];
   create(owner: string, title: string, priority: Priority): Task;

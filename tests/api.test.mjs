@@ -124,23 +124,90 @@ test("API en una instancia local aislada", async (t) => {
   });
   const progress = { status: "En proceso" },
     done = { status: "Completada" };
-  await t.test("Flujo sin saltos y título inmutable", async () => {
-    for (const data of [
-      done,
-      { ...progress, title: "Nuevo" },
-      { ...progress, comment: "antes" },
-    ])
+  await t.test("Edición de título autorizada, validada y atómica", async () => {
+    await call("PATCH", path, 401, null, { title: "Nuevo" });
+    await call("PATCH", path, 403, b, { title: "Nuevo" });
+    for (const title of ["     ", " abcd ", "a".repeat(101), null, 12345])
+      await patch({ title, priority: "Alta", ...progress }, 400);
+    await patch({ title: "Nuevo", priority: "Alta", ...done }, 400);
+    await patch({ title: "Nuevo", comment: "antes" }, 400);
+    await patch({ comment: "antes" }, 400);
+    assert.deepEqual((await call("GET", "tasks", 200, a)).items, [task]);
+    assert.deepEqual(await patch({ title: "  Nuevo  " }), {
+      ...task,
+      title: "Nuevo",
+    });
+    assert.deepEqual((await call("GET", "tasks?title=nuevo", 200, a)).items, [
+      { ...task, title: "Nuevo" },
+    ]);
+    assert.equal(
+      (await call("GET", "tasks?title=tarea", 200, a)).pagination.totalItems,
+      0,
+    );
+    const title = "a".repeat(100);
+    assert.deepEqual(await patch({ title, priority: "Alta" }), {
+      ...task,
+      title,
+      priority: "Alta",
+    });
+  });
+  await t.test("Flujo sin saltos y edición hasta completar", async () => {
+    for (const data of [done, { ...progress, comment: "antes" }])
       await patch(data, 400);
-    await patch(progress);
+    assert.deepEqual(
+      await patch({ ...progress, title: "Iniciada", priority: "Baja" }),
+      {
+        ...task,
+        ...progress,
+        title: "Iniciada",
+        priority: "Baja",
+      },
+    );
+    await patch({ comment: "" }, 400);
+    assert.equal((await patch({ title: "En revisión" })).title, "En revisión");
     await patch(progress, 400);
     await patch({ ...done, comment: "a".repeat(101) }, 400);
-    assert.deepEqual(await patch({ ...done, comment: " Bien " }), {
+    const completed = await patch({
+      ...done,
+      title: " Final ",
+      priority: "Media",
+      comment: " Bien ",
+    });
+    assert.deepEqual(completed, {
       ...task,
       ...done,
+      title: "Final",
       comment: "Bien",
     });
+    await patch({ title: "Nuevo" }, 400);
+    assert.deepEqual((await call("GET", "tasks", 200, a)).items, [completed]);
     await patch(progress, 400);
     await patch(done, 400);
+  });
+  await t.test("En completadas solo se edita el comentario", async () => {
+    const [before] = (await call("GET", "tasks", 200, a)).items;
+    await call("PATCH", path, 403, b, { comment: "ajeno" });
+    for (const data of [
+      { comment: null },
+      { comment: "x".repeat(101) },
+      { comment: "otro", priority: "Alta" },
+      { comment: "otro", title: "Nuevo" },
+      { comment: "otro", ...done },
+    ])
+      await patch(data, 400);
+    assert.deepEqual((await call("GET", "tasks", 200, a)).items, [before]);
+    const comment = "x".repeat(100);
+    assert.deepEqual(await patch({ comment: " " + comment + " " }), {
+      ...before,
+      comment,
+    });
+    for (const empty of ["", "   "]) {
+      assert.equal("comment" in (await patch({ comment: empty })), false);
+      assert.deepEqual(await patch({ comment: " Editado " }), {
+        ...before,
+        comment: "Editado",
+      });
+    }
   });
   await t.test("Eliminación y comentario vacío", async () => {
     await call("DELETE", path, 204, a);
@@ -372,7 +439,24 @@ test("API en una instancia local aislada", async (t) => {
       assert.equal(res.status, 200);
       if (url.endsWith("json")) {
         const doc = await res.json();
-        assert.ok(doc.paths["/api/tasks/{id}"].patch);
+        const variants =
+          doc.paths["/api/tasks/{id}"].patch.requestBody.content[
+            "application/json"
+          ].schema.oneOf;
+        const editComment = variants.find(
+          (v) => v.properties.comment && !v.properties.status,
+        );
+        assert.deepEqual(editComment.required, ["comment"]);
+        assert.deepEqual(Object.keys(editComment.properties), ["comment"]);
+        for (const variant of variants.filter((v) => v !== editComment)) {
+          assert.equal(variant.properties.title.minLength, 5);
+          assert.equal(variant.properties.title.maxLength, 100);
+        }
+        assert.equal(
+          variants.find((v) => !v.properties.status && v.properties.title)
+            .minProperties,
+          1,
+        );
         assert.deepEqual(
           doc.paths["/api/tasks"].get.parameters.map((p) => p.name),
           [

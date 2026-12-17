@@ -6,7 +6,8 @@ const headings = {
   create: "Nueva tarea",
   complete: "Completar tarea",
   delete: "Eliminar tarea",
-  priority: "Cambiar prioridad",
+  edit: "Editar tarea",
+  comment: "Editar comentario",
   start: "Iniciar tarea",
 };
 export function TaskDialog({
@@ -23,7 +24,13 @@ export function TaskDialog({
   error: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [text, setText] = useState("");
+  const [text, setText] = useState(
+    action.kind === "edit"
+      ? action.task.title
+      : action.kind === "comment"
+        ? (action.task.comment ?? "")
+        : "",
+  );
   const [invalid, setInvalid] = useState("");
   useLayoutEffect(() => {
     const d = ref.current!;
@@ -37,6 +44,7 @@ export function TaskDialog({
     };
   }, []);
   const creating = action.kind === "create";
+  const titleField = creating || action.kind === "edit";
   return (
     <dialog
       ref={ref}
@@ -51,17 +59,32 @@ export function TaskDialog({
           e.preventDefault();
           if (busy) return;
           const priority = new FormData(e.currentTarget).get("priority");
+          if (
+            action.kind === "edit" &&
+            text.trim() === action.task.title &&
+            priority === action.task.priority
+          )
+            return close();
           if (action.kind === "delete") return save(undefined);
           const result = creating
             ? create.safeParse({ title: text, priority })
             : change.safeParse(
-                action.kind === "priority"
-                  ? { priority }
-                  : { status: "Completada", comment: text },
+                action.kind === "edit"
+                  ? {
+                      ...(text.trim() !== action.task.title
+                        ? { title: text }
+                        : {}),
+                      ...(priority !== action.task.priority
+                        ? { priority }
+                        : {}),
+                    }
+                  : action.kind === "comment"
+                    ? { comment: text }
+                    : { status: "Completada", comment: text },
               );
           if (!result.success)
             return setInvalid(
-              creating
+              titleField
                 ? "Ingresá entre 5 y 100 caracteres."
                 : "El comentario admite hasta 100 caracteres.",
             );
@@ -69,12 +92,17 @@ export function TaskDialog({
         }}
       >
         <h2 id="dialog-title">{headings[action.kind]}</h2>
-        {!creating && <strong>{action.task.title}</strong>}
+        {!creating && (
+          <strong>
+            #{action.task.id}
+            {action.kind !== "edit" && " · " + action.task.title}
+          </strong>
+        )}
         {action.kind === "delete" && <p>Esta acción no se puede deshacer.</p>}
-        {(creating || action.kind === "complete") && (
+        {action.kind !== "delete" && (
           <>
             <label htmlFor="entry">
-              {creating ? "Título" : "Comentario opcional"}
+              {titleField ? "Título" : "Comentario opcional"}
             </label>
             <input
               id="entry"
@@ -90,13 +118,15 @@ export function TaskDialog({
             />
             <small id="hint">
               {text.trim().length}/100 ·{" "}
-              {creating
-                ? "El título no se podrá editar."
-                : "No se podrá reabrir la tarea."}
+              {titleField
+                ? "Mínimo 5 caracteres."
+                : action.kind === "comment"
+                  ? "Dejalo vacío para quitar el comentario."
+                  : "No se podrá reabrir la tarea."}
             </small>
           </>
         )}
-        {(creating || action.kind === "priority") && (
+        {titleField && (
           <>
             <label htmlFor="priority">Prioridad</label>
             <select

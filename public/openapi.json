@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Cortassa | Tareas",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "description": "Iniciá sesión y pegá token en Authorize. JWT válido por una hora. Datos por usuario e instancia, sin persistencia. JSON de hasta 4096 bytes. Solo se permite Pendiente → En proceso → Completada."
   },
   "security": [
@@ -370,7 +370,7 @@
         ]
       },
       "post": {
-        "summary": "Crear tarea con título inmutable",
+        "summary": "Crear tarea pendiente",
         "requestBody": {
           "required": true,
           "content": {
@@ -431,7 +431,7 @@
         }
       ],
       "patch": {
-        "summary": "Cambiar prioridad, avanzar un paso o ambas acciones",
+        "summary": "Editar tarea, avanzar de estado o actualizar comentario",
         "requestBody": {
           "required": true,
           "content": {
@@ -448,6 +448,13 @@
                       "priority": {
                         "type": "string",
                         "enum": ["Baja", "Media", "Alta"]
+                      },
+                      "title": {
+                        "type": "string",
+                        "minLength": 5,
+                        "maxLength": 100,
+                        "description": "Longitud después de trim",
+                        "example": "Comprar leche"
                       }
                     },
                     "required": ["status"],
@@ -468,6 +475,13 @@
                       "priority": {
                         "type": "string",
                         "enum": ["Baja", "Media", "Alta"]
+                      },
+                      "title": {
+                        "type": "string",
+                        "minLength": 5,
+                        "maxLength": 100,
+                        "description": "Longitud después de trim",
+                        "example": "Comprar leche"
                       }
                     },
                     "required": ["status"],
@@ -479,10 +493,29 @@
                       "priority": {
                         "type": "string",
                         "enum": ["Baja", "Media", "Alta"]
+                      },
+                      "title": {
+                        "type": "string",
+                        "minLength": 5,
+                        "maxLength": 100,
+                        "description": "Longitud después de trim",
+                        "example": "Comprar leche"
                       }
                     },
-                    "required": ["priority"],
-                    "additionalProperties": false
+                    "additionalProperties": false,
+                    "minProperties": 1
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["comment"],
+                    "properties": {
+                      "comment": {
+                        "type": "string",
+                        "maxLength": 100,
+                        "description": "Solo en completadas. Vacío o solo espacios elimina el comentario."
+                      }
+                    }
                   }
                 ]
               }
@@ -513,7 +546,7 @@
             "$ref": "#/components/responses/E404"
           }
         },
-        "description": "Solo en tareas pendientes o en proceso. El comentario se admite únicamente al completar. Fecha y título inmutables."
+        "description": "En tareas abiertas se puede cambiar el título (5 a 100 caracteres tras trim), la prioridad o ambos, con o sin avance válido. Al pasar a Completada se admite un comentario. Una vez completada solo se acepta comment sin otros campos (hasta 100 caracteres tras trim, vacío lo elimina). Todo cambio es atómico."
       },
       "delete": {
         "summary": "Eliminar tarea propia",

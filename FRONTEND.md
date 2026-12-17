@@ -42,11 +42,11 @@ Para validar formularios en ejecución, importá los esquemas como valores y apl
 | Campo de Task | Tipo y reglas |
 | --- | --- |
 | id | Entero positivo autoincremental, asignado por el servidor. Puede haber saltos entre tareas del mismo usuario. |
-| title | String obligatorio e inmutable. Entre 5 y 100 caracteres después de trim(). Solo espacios es inválido. |
+| title | String obligatorio al crear y editable mientras la tarea esté abierta. Entre 5 y 100 caracteres después de trim(). Solo espacios es inválido. |
 | status | Exactamente `Pendiente`, `En proceso` o `Completada`. Respetar mayúsculas y espacios. |
 | createdAt | String ISO 8601 UTC de solo lectura. |
 | priority | Baja, Media (predeterminada) o Alta. |
-| comment | String opcional, solo al completar. Hasta 100 caracteres después de trim(). Si queda vacío, la propiedad se omite. |
+| comment | String opcional al completar y editable una vez completada. Hasta 100 caracteres después de trim(). Si queda vacío, la propiedad se omite. |
 
 No hay campos de posición manual, usuario o descripción en la respuesta. La API infiere el propietario del JWT. No envíes objetos Task completos como cuerpo de una mutación. Zod rechaza las propiedades adicionales y los valores null.
 
@@ -54,17 +54,19 @@ No hay campos de posición manual, usuario o descripción en la respuesta. La AP
 
 | Estado actual | Acción de avance propuesta | Cuerpo exacto del PATCH | Otras acciones |
 | --- | --- | --- | --- |
-| Pendiente | Iniciar | `{"status":"En proceso"}` | Cambiar prioridad o eliminar |
-| En proceso | Completar | `{"status":"Completada","comment":"Revisado"}` o `{"status":"Completada"}` | Cambiar prioridad o eliminar |
-| Completada | Ninguna | No corresponde | Ver comentario si existe y eliminar |
+| Pendiente | Iniciar | `{"status":"En proceso"}` | Editar título y prioridad o eliminar |
+| En proceso | Completar | `{"status":"Completada","comment":"Revisado"}` o `{"status":"Completada"}` | Editar título y prioridad o eliminar |
+| Completada | Ninguna | `{"comment":"Revisado"}` | Agregar, editar o quitar comentario y eliminar la tarea |
 
-No se permite saltar pasos, retroceder, reenviar el mismo estado, reabrir ni editar comentarios posteriormente. Si se aprueba arrastrar tarjetas, habilitá únicamente la columna siguiente y conservá botones equivalentes para teclado y pantallas táctiles. Soltar en Completada debe permitir ingresar el comentario antes de enviar la solicitud. Cancelar deja la tarea en En proceso.
+No se permite saltar pasos, retroceder, reenviar el mismo estado ni reabrir. Si se aprueba arrastrar tarjetas, habilitá únicamente la columna siguiente y conservá botones equivalentes para teclado y pantallas táctiles. Soltar en Completada debe permitir ingresar el comentario antes de enviar la solicitud. Cancelar deja la tarea en En proceso.
 
 ## Fecha, prioridad y filtros del servidor
 
 Cada tarea incluye `createdAt` en UTC ISO 8601, asignada por el servidor e inmutable, y `priority` con uno de los valores `Baja`, `Media` o `Alta`. POST acepta `{"title":"Comprar café","priority":"Alta"}`. Omitir la prioridad asigna Media.
 
-PATCH acepta `{"priority":"Baja"}` sin avanzar el estado. También permite cambiar prioridad al avanzar, por ejemplo `{"status":"En proceso","priority":"Alta"}`. La tarea debe estar pendiente o en proceso antes del cambio. Una vez completada solo admite eliminación. Si falla la transición, no cambia ningún campo.
+En Pendiente o En proceso, PATCH permite editar el título (5 a 100 caracteres tras trim), la prioridad o ambos. Por ejemplo, `{"title":"Revisar informe"}` o `{"title":"Revisar informe","priority":"Alta","status":"En proceso"}` desde Pendiente. Omití status si no hay avance. Al pasar a Completada se puede incluir comment. Si falla un campo o la transición, no se aplica ningún cambio.
+
+Una vez completada, PATCH acepta exclusivamente `{"comment":"Revisado"}` sin status ni otros campos. Se recortan los espacios exteriores y se admiten hasta 100 caracteres. Enviá `{"comment":""}` para quitarlo. La respuesta 200 omite comment si queda vacío. Un comentario aislado en tareas abiertas o mezclarlo con otros campos en una tarea ya completada devuelve 400. DELETE sigue disponible en los tres estados.
 
 | Parámetro de GET /api/tasks | Regla |
 | --- | --- |
@@ -108,7 +110,7 @@ Cada respuesta informa la página solicitada, el tamaño y los totales de esa co
 - Incorporar búsqueda, selección múltiple por estado y prioridad, campo de orden, dirección y acción Limpiar filtros. Tras una pausa breve al escribir, pedir la lista filtrada al backend. Cancelar consultas anteriores y descartar respuestas fuera de orden.
 - Si no hay estados seleccionados, mostrar los tres. Si se eligen varios, solicitar cada uno por separado con los mismos filtros de título y prioridad. Mantener por columna la página actual, carga, error y cancelación de solicitudes. Cambiar de página solo debe recargar esa columna.
 - Mostrar pagination.totalItems como contador y usar hasPreviousPage y hasNextPage para los botones. Si totalItems es cero, ocultar el paginador y distinguir una columna vacía de una búsqueda sin coincidencias.
-- Reiniciar en página 1 al cambiar filtros, orden o tamaño. Tras crear, actualizar Pendiente. Al avanzar, refrescar origen y destino. Al editar prioridad o eliminar, refrescar la columna afectada. Respetar los filtros y el orden. Una tarea recién creada puede quedar en otra página.
+- Reiniciar en página 1 al cambiar filtros, orden o tamaño. Tras crear, actualizar Pendiente. Al avanzar, refrescar origen y destino. Al editar título, prioridad o comentario, o al eliminar, refrescar la columna afectada. Respetar los filtros y el orden. Una tarea recién creada puede quedar en otra página.
 - Si tras una eliminación o un avance la página supera totalPages, pedir la última válida si existe. Si no quedan tareas, restablecer la página a 1 sin repetir consultas en bucle.
 
 ```ts
@@ -130,7 +132,7 @@ Para POST y PATCH usá `Content-Type: application/json` y `JSON.stringify`. El l
 | POST /api/auth/login | username y password | 200 con token | 400, 401 |
 | GET /api/tasks | Ninguno | 200 con TaskPage | 400, 401 |
 | POST /api/tasks | title y priority opcional | 201 con Task | 400, 401 |
-| PATCH /api/tasks/{id} | priority y/o próximo status, comment solo al completar | 200 con Task actualizada | 400, 401, 403, 404 |
+| PATCH /api/tasks/{id} | En abiertas, title, priority o avance válido con comment opcional al completar. En completadas, solo comment | 200 con Task actualizada | 400, 401, 403, 404 |
 | DELETE /api/tasks/{id} | Ninguno | 204 sin cuerpo | 400, 401, 403, 404 |
 
 Reemplazá `{id}` por el entero recibido, sin ceros iniciales. Cualquier ruta puede fallar con 500. No hay GET individual, registro, renovación del token ni endpoint de logout.
@@ -220,7 +222,7 @@ Respuesta 204 sin contenido. No llames a `response.json()` en ese caso. El sigui
 1. **Acceso.** Mostrar usuario, contraseña, control de visibilidad y botón Ingresar. Usar etiquetas y autocomplete username/current-password. Permitir Enter, indicar carga e impedir envíos dobles. Descartar la contraseña al autenticar.
 2. **Tablero.** Mostrar el nombre usado al iniciar sesión, Cerrar sesión y un control para actualizar. Hacer un GET por columna visible y leer el contador de pagination.totalItems. Diferenciar carga inicial, error, tablero vacío y columna vacía.
 3. **Creación.** Campo Título, contador y botón Crear tarea. Validar la longitud del valor recortado. Explicar errores junto al campo. Mantener el texto si falla. Al recibir 201 actualizar la lista según los filtros activos, limpiar el campo y devolverle el foco.
-4. **Tarjeta.** Mostrar título completo y acción correspondiente. Resolver textos largos sin desbordes. Al iniciar, mover la tarjeta únicamente tras el 200. Al completar, ofrecer comentario opcional, contador, Cancelar y Confirmar. Permitir completar sin comentario. Mostrar el comentario devuelto como texto.
+4. **Tarjeta.** Mostrar el ID como prefijo visual, por ejemplo `#12 · Revisar informe`. El campo de edición, la búsqueda y el cuerpo de PATCH usan solo title, sin concatenar el ID. Al guardar, actualizar los resultados de la búsqueda activa aunque la tarea deje de coincidir. Resolver textos largos sin desbordes. Al iniciar, mover la tarjeta únicamente tras el 200. Al completar, ofrecer comentario opcional, contador, Cancelar y Confirmar. Permitir completar sin comentario. Mostrar el comentario devuelto como texto.
 5. **Eliminación.** Si se acuerda confirmación, identificar la tarea por título y explicar que no se puede deshacer. Retirar la tarjeta al recibir 204. Si falla, conservarla hasta reconciliar con el servidor.
 6. **Salida.** Descartar token, datos, formularios, errores y solicitudes pendientes. Al cambiar de cuenta no debe aparecer ni por un instante el tablero anterior.
 
@@ -287,11 +289,11 @@ El comando npm test compila y ejecuta las pruebas HTTP existentes en una instanc
 ### Lista de aceptación
 
 - [ ] Login correcto e incorrecto, cierre de sesión, token vencido y cambio de usuario sin datos cruzados.
-- [ ] Crear con 5 y 100 caracteres. Rechazar 4, 101 y solo espacios. Verificar trim y título inmutable.
+- [ ] Crear con 5 y 100 caracteres. Rechazar 4, 101 y solo espacios. Verificar trim al editar en ambos estados abiertos y bloqueo del título en completadas.
 - [ ] Probar fecha local, prioridad predeterminada y bloqueo al completar. Combinar estados y prioridades con búsqueda parcial acentuada, verificar ambos órdenes y limpiar filtros.
 - [ ] Paginar una columna sin mover las otras, cambiar filtros y verificar que vuelvan a la página 1. Mover la última tarjeta de una página y comprobar los totales y la recuperación de página.
 - [ ] Recorrer los tres estados sin saltos, retrocesos ni acciones repetidas. Verificar contadores.
-- [ ] Cancelar la finalización. Completar sin comentario, con espacios y con 100 caracteres. Rechazar 101.
+- [ ] Agregar, editar y borrar el comentario en completadas sin enviar status. Cancelar la finalización. Completar sin comentario, con espacios y con 100 caracteres. Rechazar 101.
 - [ ] Eliminar en los tres estados. Verificar que 204 no produce un error de lectura JSON.
 - [ ] Probar carga, lista vacía, errores 400/401/403/404/500, desconexión y doble clic. Simular errores de manera controlada si la UI impide producirlos.
 - [ ] Verificar aislamiento con dos usuarios, reinicio local y respuesta tardía tras logout.

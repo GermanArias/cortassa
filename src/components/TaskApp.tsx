@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import LoginForm from "./LoginForm";
 import type { Session } from "@/lib/auth";
 import Workspace from "./Workspace";
-export default function TaskApp() {
+export default function TaskApp({ children }: { children: React.ReactNode }) {
   const [expired, setExpired] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [dark, setDark] = useState(false);
@@ -53,6 +53,7 @@ export default function TaskApp() {
           </p>
         </section>
       )}
+      {children}
     </main>
   );
 }

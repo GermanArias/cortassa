@@ -18,7 +18,7 @@ export const defaults: Filters = {
 };
 export type Action =
   | { kind: "create" }
-  | { kind: "start" | "complete" | "priority" | "delete"; task: Task };
+  | { kind: "start" | "complete" | "edit" | "comment" | "delete"; task: Task };
 export class TaskError extends Error {
   constructor(public status: number) {
     super(

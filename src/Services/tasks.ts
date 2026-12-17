@@ -56,11 +56,22 @@ export class TaskService {
   }
   update(owner: string, id: number, input: Change) {
     const task = this.repo.get(owner, id);
+    if (input.status === undefined && input.comment !== undefined) {
+      if (task.status !== "Completada")
+        throw new ApiError(
+          400,
+          "Solo se puede editar el comentario de una tarea completada",
+        );
+      if (input.comment) task.comment = input.comment;
+      else delete task.comment;
+      return task;
+    }
     if (
       task.status === "Completada" ||
       (input.status && states[states.indexOf(task.status) + 1] !== input.status)
     )
       throw new ApiError(400, "Transición inválida o tarea completada");
+    if (input.title !== undefined) task.title = input.title;
     if (input.priority) task.priority = input.priority;
     if (input.status) task.status = input.status;
     if (input.comment) task.comment = input.comment;

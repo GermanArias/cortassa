@@ -47,10 +47,32 @@ test("Accesibilidad y recuperación", async (t) => {
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page.goto("http://127.0.0.1:" + server.address().port);
   await audit("login");
+  const readme = page.locator(".readme");
+  const toggle = readme.locator("summary");
+  await expect(toggle).toHaveText("Readme");
+  await toggle.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    readme.getByRole("link", { name: "Repositorio en GitHub" }),
+  ).toHaveAttribute("href", "https://github.com/GermanArias/cortassa");
+  await audit("readme");
+  await toggle.click();
+  const loading = Promise.withResolvers();
+  await page.route("**/api/tasks?*", async (route) => {
+    await loading.promise;
+    await route.continue();
+  });
   await page.locator("#user").fill("UsuarioPrueba1");
   await page.locator("#pass").fill(password);
   await page.keyboard.press("Enter");
+  try {
+    await expect(page.getByText("Cargando tareas…")).toBeVisible();
+  } finally {
+    loading.resolve();
+  }
+
   await expect(page.getByText("Todavía no hay tareas.")).toBeVisible();
+  await page.unrouteAll({ behavior: "wait" });
   await button("Nueva tarea").focus();
   await page.keyboard.press("Enter");
   await expect(page.locator("#entry")).toBeFocused();
@@ -82,6 +104,14 @@ test("Accesibilidad y recuperación", async (t) => {
   await expect(button("Completar")).toBeVisible();
   await audit("desktop");
   await page.setViewportSize({ width: 320, height: 680 });
+  await toggle.click();
+  await expect(readme.locator("article")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await toggle.click();
   await add("X".repeat(100));
   await expect(page.getByText("X".repeat(100))).toBeVisible();
   expect(

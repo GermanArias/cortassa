@@ -1,8 +1,10 @@
 import { authorized, body, readId, type Context } from "@/Endpoints/http";
 import { change } from "@/Validation";
 import { tasks } from "@/Services/tasks";
-/** Cambia priority y/o avanza un paso si la tarea propia aún no está completada.
- * title y createdAt son inmutables. Ejemplo: PATCH /api/tasks/1 {"priority":"Alta"}. Solo al completar admite comment de hasta 100 caracteres.
+/** Edita título (5 a 100 caracteres tras trim), prioridad o próximo estado de una tarea propia abierta.
+ * Ejemplo: PATCH /api/tasks/1 {"title":"Revisar informe","priority":"Alta"}.
+ * id y createdAt son inmutables. Al completar admite comment de hasta 100 caracteres.
+ * En completadas solo se acepta {"comment":"Revisado"} o {"comment":""} para quitarlo.
  * Ejemplo: PATCH /api/tasks/1 {"status":"Completada","comment":"Listo"} con Bearer <JWT> desde En proceso.
  */
 export function PATCH(req: Request, ctx: Context) {

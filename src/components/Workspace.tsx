@@ -4,7 +4,14 @@ import { defaults } from "@/lib/tasks-api";
 import type { Task } from "@/Contract";
 import { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { Plus, RefreshCw, Trash2, CalendarDays, LogOut } from "lucide-react";
+import {
+  Plus,
+  RefreshCw,
+  Trash2,
+  Pencil,
+  CalendarDays,
+  LogOut,
+} from "lucide-react";
 import type { Session } from "@/lib/auth";
 import { states } from "@/Contract";
 import { TaskError, type Action } from "@/lib/tasks-api";
@@ -78,7 +85,8 @@ function TaskList({ session, logout }: Props) {
               : {
                   create: "Tarea creada.",
                   delete: "Tarea eliminada.",
-                  priority: "Prioridad actualizada.",
+                  edit: "Tarea actualizada.",
+                  comment: "Comentario actualizado.",
                   start: "Tarea iniciada.",
                   complete: "Tarea completada.",
                 }[action.kind],
@@ -101,52 +109,73 @@ function TaskList({ session, logout }: Props) {
     return (
       <>
         <div className="details">
-          <strong>{task.title}</strong>
-          <time dateTime={task.createdAt}>
-            <CalendarDays />
-            {date.format(new Date(task.createdAt))}
-          </time>
+          <strong>
+            <span className="taskId">#{task.id} · </span>
+            <span>{task.title}</span>
+          </strong>
           {task.comment && <p className="comment">{task.comment}</p>}
         </div>
-        <span>{task.status}</span>
-        <button
-          className="badge"
-          data-level={task.priority}
-          aria-label={"Prioridad " + task.priority}
-          title={
-            task.status === "Completada"
-              ? "Prioridad final"
-              : "Cambiar prioridad"
-          }
-          disabled={busy || task.status === "Completada"}
-          onClick={() => show({ kind: "priority", task })}
-        >
-          {task.priority}
-        </button>
-        {task.status === "Pendiente" ? (
+        <time dateTime={task.createdAt}>
+          <CalendarDays aria-hidden="true" />
+          {date.format(new Date(task.createdAt))}
+        </time>
+        <div className="taskValue">
+          <small>Estado</small>
+          <span>{task.status}</span>
+        </div>
+        <div className="taskValue">
+          <small>Prioridad</small>
+          <span className="badge" data-level={task.priority}>
+            {task.priority}
+          </span>
+        </div>
+        <div className="taskActions">
           <button
             disabled={busy}
+            title={
+              task.status === "Completada"
+                ? "Editar comentario"
+                : "Editar tarea"
+            }
+            aria-label={
+              (task.status === "Completada"
+                ? "Editar comentario de "
+                : "Editar tarea ") + task.title
+            }
             onClick={() =>
-              save({ kind: "start", task }, { status: "En proceso" })
+              show({
+                kind: task.status === "Completada" ? "comment" : "edit",
+                task,
+              })
             }
           >
-            Iniciar
-          </button>
-        ) : task.status === "En proceso" ? (
+            <Pencil aria-hidden="true" />
+          </button>{" "}
+          {task.status === "Pendiente" ? (
+            <button
+              disabled={busy}
+              onClick={() =>
+                save({ kind: "start", task }, { status: "En proceso" })
+              }
+            >
+              Iniciar
+            </button>
+          ) : task.status === "En proceso" ? (
+            <button
+              disabled={busy}
+              onClick={() => show({ kind: "complete", task })}
+            >
+              Completar
+            </button>
+          ) : null}
           <button
             disabled={busy}
-            onClick={() => show({ kind: "complete", task })}
+            aria-label={"Eliminar " + task.title}
+            onClick={() => show({ kind: "delete", task })}
           >
-            Completar
+            <Trash2 aria-hidden="true" />
           </button>
-        ) : null}
-        <button
-          disabled={busy}
-          aria-label={"Eliminar " + task.title}
-          onClick={() => show({ kind: "delete", task })}
-        >
-          <Trash2 />
-        </button>
+        </div>
       </>
     );
   }
@@ -272,7 +301,14 @@ function TaskList({ session, logout }: Props) {
         </p>
       ) : (
         <>
-          <ul aria-busy={list.isFetching}>
+          <div className="taskHead" aria-hidden="true">
+            <span>Tarea</span>
+            <span>Creación</span>
+            <span>Estado</span>
+            <span>Prioridad</span>
+            <span>Acciones</span>
+          </div>
+          <ul className="taskList" aria-busy={list.isFetching}>
             {data.items.map((task) => (
               <li key={task.id}>{card(task)}</li>
             ))}

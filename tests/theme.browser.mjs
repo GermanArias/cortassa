@@ -119,7 +119,10 @@ test("CSP, tema, autenticación y gestión de tareas en producción", async (t) 
       await expect(page.locator("dialog")).toContainText("entre 5 y 100");
       await click("Cancelar");
       await add("  Stock  ");
-      await click("Prioridad Media");
+      await expect(page.locator(".taskId")).toHaveText(/^#\d+ ·/);
+      await click("Editar tarea Stock");
+      await expect(page.locator("#entry")).toHaveValue("Stock");
+      await page.locator("#entry").fill("Stock final");
       await page.locator("#priority").selectOption("Alta");
       await click("Confirmar");
       await click("Iniciar");
@@ -129,9 +132,19 @@ test("CSP, tema, autenticación y gestión de tareas en producción", async (t) 
       await page.getByLabel("Comentario opcional").fill("  Verificado  ");
       await click("Confirmar");
       await expect(page.getByText("Verificado")).toBeVisible();
+      await expect(page.locator(".badge")).toHaveText("Alta");
+      await click("Editar comentario de Stock final");
+      await expect(page.locator("#priority")).toHaveCount(0);
+      await expect(page.locator("#entry")).toHaveValue("Verificado");
+      await page.locator("#entry").fill("Actualizado");
+      await click("Confirmar");
       await expect(
-        page.getByRole("button", { name: "Prioridad Alta" }),
-      ).toBeDisabled();
+        page.getByText("Actualizado", { exact: true }),
+      ).toBeVisible();
+      await click("Editar comentario de Stock final");
+      await page.locator("#entry").fill("");
+      await click("Confirmar");
+      await expect(page.locator(".comment")).toHaveCount(0);
       await expect(page.locator("progress")).toHaveAttribute("value", "100");
       await click("Completada 1");
       await add("Nueva entrega");
@@ -140,7 +153,7 @@ test("CSP, tema, autenticación y gestión de tareas en producción", async (t) 
       for (let n = 0; n < 4; n++) await add("Pedido " + n);
       await expect(page.locator("nav .number").first()).toBeHidden();
       await click("Página siguiente");
-      await click("Eliminar Stock");
+      await click("Eliminar Stock final");
       await click("Eliminar");
       await expect(page.locator("nav")).toContainText("1–5 de 5");
       expect(
@@ -155,7 +168,7 @@ test("CSP, tema, autenticación y gestión de tareas en producción", async (t) 
       await expect(page.getByText("Reintentar")).toBeVisible();
       await page.unroute("**/api/tasks?*");
       await click("Reintentar");
-      await expect(page.locator("li")).toHaveCount(5);
+      await expect(page.locator(".workspace li")).toHaveCount(5);
       await add("Café especial");
       const reads = [];
       page.on("request", (req) => {
@@ -228,14 +241,14 @@ test("CSP, tema, autenticación y gestión de tareas en producción", async (t) 
       ]);
       await page.getByLabel("Buscar tareas").fill("cafe");
       await expect(pending.locator("li")).toHaveCount(1);
-      await page.locator("summary").click();
+      await page.locator(".controls summary").click();
       for (const text of ["Pendiente", "En proceso", "Alta", "Media"])
         await page.getByRole("checkbox", { name: text }).check();
       await page.getByLabel("Ordenar").selectOption("priority-desc");
       await expect(pending.locator("li")).toHaveCount(1);
       await expect(page.locator(".column")).toHaveCount(2);
       await click("Volver a lista");
-      await expect(page.locator("li")).toHaveCount(1);
+      await expect(page.locator(".workspace li")).toHaveCount(1);
       expect(
         reads.some(
           (q) =>
@@ -252,7 +265,9 @@ test("CSP, tema, autenticación y gestión de tareas en producción", async (t) 
       await page.reload();
     }
     await expect(pass).toHaveValue("");
-    await expect(page.getByText(name)).toHaveCount(0);
+    await expect(
+      page.locator("main > :not(footer)").getByText(name),
+    ).toHaveCount(0);
   }
   await page.goto(origin + "/api/docs");
   await expect(page.locator(".swagger-ui .info")).toBeVisible();
