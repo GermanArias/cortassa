@@ -1,0 +1,540 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Cortassa | Tareas",
+    "version": "2.0.0",
+    "description": "Iniciá sesión y pegá token en Authorize. JWT válido por una hora. Datos por usuario e instancia, sin persistencia. JSON de hasta 4096 bytes. Solo se permite Pendiente → En proceso → Completada."
+  },
+  "security": [
+    {
+      "Bearer": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "Bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "Task": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "title": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 100,
+            "description": "Longitud después de trim",
+            "example": "Comprar leche"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["Pendiente", "En proceso", "Completada"]
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Tras trim. Se omite si queda vacío."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "readOnly": true,
+            "description": "UTC ISO 8601, inmutable y generada por el servidor."
+          },
+          "priority": {
+            "type": "string",
+            "enum": ["Baja", "Media", "Alta"]
+          }
+        },
+        "required": ["id", "title", "status", "createdAt", "priority"],
+        "additionalProperties": false
+      },
+      "TaskPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Task"
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "properties": {
+              "page": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "pageSize": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "totalItems": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Total del usuario tras filtrar"
+              },
+              "totalPages": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Cero si no hay coincidencias"
+              },
+              "hasNextPage": {
+                "type": "boolean"
+              },
+              "hasPreviousPage": {
+                "type": "boolean",
+                "description": "La página solicitada es mayor que 1"
+              }
+            },
+            "required": [
+              "page",
+              "pageSize",
+              "totalItems",
+              "totalPages",
+              "hasNextPage",
+              "hasPreviousPage"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": ["items", "pagination"],
+        "additionalProperties": false
+      }
+    },
+    "responses": {
+      "E400": {
+        "description": "Cuerpo, consulta, ID o cambio inválido",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": ["error"],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "E401": {
+        "description": "Credenciales o JWT inválidos, ausentes o vencidos",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": ["error"],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "E403": {
+        "description": "Tarea de otro usuario",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": ["error"],
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "E404": {
+        "description": "Tarea inexistente en esta instancia",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": ["error"],
+              "additionalProperties": false
+            }
+          }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/api/auth/login": {
+      "post": {
+        "summary": "Obtener JWT",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "example": "UsuarioPrueba1",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": ["username", "password"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Correcto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["token"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          }
+        }
+      }
+    },
+    "/api/tasks": {
+      "get": {
+        "summary": "Listar mis tareas por página",
+        "responses": {
+          "200": {
+            "description": "Página de tareas y totales de la consulta",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskPage"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": 7,
+                      "createdAt": "2026-12-16T15:30:00.000Z",
+                      "priority": "Media",
+                      "title": "Revisar informe",
+                      "status": "Pendiente"
+                    }
+                  ],
+                  "pagination": {
+                    "page": 1,
+                    "pageSize": 10,
+                    "totalItems": 1,
+                    "totalPages": 1,
+                    "hasNextPage": false,
+                    "hasPreviousPage": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          }
+        },
+        "description": "Repetí parámetros para OR dentro de cada filtro. AND entre filtros. Ejemplo: /api/tasks?status=Pendiente&status=En%20proceso&title=cafe&priority=Alta. Desempate por fecha e ID en la misma dirección. Se filtra y ordena antes de paginar. Para Kanban, consultar cada estado por separado, por ejemplo /api/tasks?status=Pendiente&page=2&pageSize=10. Varios estados juntos comparten una página. Sin coincidencias o fuera de rango devuelve 200 con items vacío.",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Estados incluidos",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": ["Pendiente", "En proceso", "Completada"]
+              }
+            }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "description": "Prioridades incluidas",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": ["Baja", "Media", "Alta"]
+              }
+            }
+          },
+          {
+            "name": "title",
+            "in": "query",
+            "description": "Subcadena literal tras trim, sin distinguir mayúsculas ni tildes",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            }
+          },
+          {
+            "name": "sortBy",
+            "in": "query",
+            "description": "Campo de orden",
+            "schema": {
+              "type": "string",
+              "enum": ["createdAt", "priority"],
+              "default": "createdAt"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "description": "Ascendente de antigua a reciente o de Baja a Alta. Descendente invierte el orden.",
+            "schema": {
+              "type": "string",
+              "enum": ["asc", "desc"],
+              "default": "asc"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "Número de página desde 1",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "default": 1
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "description": "Tareas por página (1 a 100)",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 10
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Crear tarea con título inmutable",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 5,
+                    "maxLength": 100,
+                    "description": "Longitud después de trim",
+                    "example": "Comprar leche"
+                  },
+                  "priority": {
+                    "type": "string",
+                    "enum": ["Baja", "Media", "Alta"],
+                    "default": "Media"
+                  }
+                },
+                "required": ["title"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Creada en Pendiente",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          }
+        }
+      }
+    },
+    "/api/tasks/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        }
+      ],
+      "patch": {
+        "summary": "Cambiar prioridad, avanzar un paso o ambas acciones",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": ["En proceso"]
+                      },
+                      "priority": {
+                        "type": "string",
+                        "enum": ["Baja", "Media", "Alta"]
+                      }
+                    },
+                    "required": ["status"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": ["Completada"]
+                      },
+                      "comment": {
+                        "type": "string",
+                        "maxLength": 100,
+                        "description": "Tras trim. Se omite si queda vacío."
+                      },
+                      "priority": {
+                        "type": "string",
+                        "enum": ["Baja", "Media", "Alta"]
+                      }
+                    },
+                    "required": ["status"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "priority": {
+                        "type": "string",
+                        "enum": ["Baja", "Media", "Alta"]
+                      }
+                    },
+                    "required": ["priority"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Correcto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        },
+        "description": "Solo en tareas pendientes o en proceso. El comentario se admite únicamente al completar. Fecha y título inmutables."
+      },
+      "delete": {
+        "summary": "Eliminar tarea propia",
+        "responses": {
+          "204": {
+            "description": "Eliminada sin cuerpo"
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    }
+  }
+}

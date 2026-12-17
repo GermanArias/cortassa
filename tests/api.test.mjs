@@ -1,0 +1,402 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import next from "next";
+import { createServer } from "node:http";
+import { randomBytes, scryptSync } from "node:crypto";
+const password = randomBytes(24).toString("hex");
+process.env.JWT_SECRET = randomBytes(48).toString("hex");
+for (const i of [1, 2]) {
+  const salt = randomBytes(16).toString("hex");
+  process.env["USER_" + i + "_HASH"] =
+    salt +
+    ":" +
+    scryptSync(password, salt, 64, {
+      N: 131072,
+      maxmem: 160 * 1024 ** 2,
+    }).toString("hex");
+}
+test("API en una instancia local aislada", async (t) => {
+  const app = next({ dev: false });
+  await app.prepare();
+  const server = createServer(app.getRequestHandler());
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    server.close();
+    await app.close();
+  });
+  const origin = "http://127.0.0.1:" + server.address().port;
+  async function call(method, path, code, token, data) {
+    const res = await fetch(origin + "/api/" + path, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token && { Authorization: "Bearer " + token }),
+      },
+      body: typeof data === "string" ? data : JSON.stringify(data),
+    });
+    const raw = await res.text();
+    assert.equal(
+      res.status,
+      code,
+      method + " " + path + " " + raw.slice(0, 80),
+    );
+    if (code === 204) return assert.equal(raw, "");
+    return JSON.parse(raw);
+  }
+  const login = (i) =>
+    call("POST", "auth/login", 200, null, {
+      username: "UsuarioPrueba" + i,
+      password,
+    });
+  await t.test("Autenticación", async () => {
+    await call("GET", "tasks", 401);
+    await call("POST", "auth/login", 401, null, {
+      username: "UsuarioPrueba1",
+      password: "incorrecta",
+    });
+  });
+  const a = (await login(1)).token,
+    b = (await login(2)).token;
+  await call("GET", "tasks", 401, a + "x");
+  await t.test(
+    "Cinco tareas por cuenta, sin reposición al volver a entrar",
+    async () => {
+      const titles = new Set();
+      const ids = new Set();
+      for (const [i, token] of [
+        [1, a],
+        [2, b],
+      ]) {
+        const { items, pagination } = await call("GET", "tasks", 200, token);
+        assert.equal(pagination.totalItems, 5);
+        assert.deepEqual(
+          new Set(items.map((t) => t.status)),
+          new Set(["Pendiente", "En proceso", "Completada"]),
+        );
+        assert.equal(new Set(items.map((t) => t.priority)).size, 3);
+        assert.equal(new Set(items.map((t) => t.createdAt)).size, 5);
+        for (const item of items) {
+          titles.add(item.title);
+          ids.add(item.id);
+          assert.equal(Boolean(item.comment), item.status === "Completada");
+          await call("DELETE", "tasks/" + item.id, 403, i === 1 ? b : a);
+          await call("DELETE", "tasks/" + item.id, 204, token);
+        }
+        assert.deepEqual(
+          (await call("GET", "tasks", 200, (await login(i)).token)).items,
+          [],
+        );
+      }
+      assert.equal(titles.size, 10);
+      assert.equal(ids.size, 10);
+    },
+  );
+  const create = (title, code = 201) =>
+    call("POST", "tasks", code, a, { title });
+  await t.test("Validación estricta", async () => {
+    for (const title of ["     ", " abcd ", "a".repeat(101), null])
+      await create(title, 400);
+    for (const data of [
+      "{",
+      " ".repeat(4097),
+      { title: "Tarea", status: "Pendiente" },
+    ])
+      await call("POST", "tasks", 400, a, data);
+    await call("DELETE", "tasks/0", 400, a);
+  });
+  const task = await create("  Tarea  ");
+  assert.equal(new Date(task.createdAt).toISOString(), task.createdAt);
+  assert.deepEqual(task, {
+    createdAt: task.createdAt,
+    priority: "Media",
+    id: 11,
+    title: "Tarea",
+    status: "Pendiente",
+  });
+  const path = "tasks/" + task.id;
+  const patch = (data, code = 200) => call("PATCH", path, code, a, data);
+  await t.test("Aislamiento", async () => {
+    assert.deepEqual((await call("GET", "tasks", 200, b)).items, []);
+    await call("PATCH", path, 403, b, { status: "En proceso" });
+    await call("DELETE", path, 403, b);
+    assert.deepEqual((await call("GET", "tasks", 200, a)).items, [task]);
+  });
+  const progress = { status: "En proceso" },
+    done = { status: "Completada" };
+  await t.test("Flujo sin saltos y título inmutable", async () => {
+    for (const data of [
+      done,
+      { ...progress, title: "Nuevo" },
+      { ...progress, comment: "antes" },
+    ])
+      await patch(data, 400);
+    await patch(progress);
+    await patch(progress, 400);
+    await patch({ ...done, comment: "a".repeat(101) }, 400);
+    assert.deepEqual(await patch({ ...done, comment: " Bien " }), {
+      ...task,
+      ...done,
+      comment: "Bien",
+    });
+    await patch(progress, 400);
+    await patch(done, 400);
+  });
+  await t.test("Eliminación y comentario vacío", async () => {
+    await call("DELETE", path, 204, a);
+    await call("DELETE", path, 404, a);
+    await patch(progress, 404);
+    const second = await create("a".repeat(100));
+    assert.equal(second.id, 12);
+    await call("PATCH", "tasks/12", 200, a, progress);
+    assert.ok(
+      !(
+        "comment" in
+        (await call("PATCH", "tasks/12", 200, a, { ...done, comment: "  " }))
+      ),
+    );
+  });
+  await call("DELETE", "tasks/12", 204, a);
+  await t.test(
+    "Prioridad editable, fecha inmutable y cambios atómicos",
+    async () => {
+      for (const extra of [
+        { createdAt: task.createdAt },
+        { priority: "Urgente" },
+      ])
+        await call("POST", "tasks", 400, a, { title: "Prueba", ...extra });
+      const item = await create("Informe");
+      const url = "tasks/" + item.id;
+      const edit = (data, code = 200) => call("PATCH", url, code, a, data);
+      for (const data of [
+        {},
+        { priority: null },
+        { priority: "alta" },
+        { createdAt: task.createdAt },
+        { priority: "Alta", ...done },
+      ])
+        await edit(data, 400);
+      assert.deepEqual((await call("GET", "tasks", 200, a)).items, [item]);
+      await call("PATCH", url, 403, b, { priority: "Alta" });
+      assert.deepEqual(await edit({ priority: "Alta" }), {
+        ...item,
+        priority: "Alta",
+      });
+      await edit({ ...progress, priority: "Baja" });
+      assert.deepEqual(await edit({ priority: "Media" }), {
+        ...item,
+        ...progress,
+      });
+      assert.deepEqual(
+        await edit({ ...done, priority: "Alta", comment: " ok " }),
+        { ...item, ...done, priority: "Alta", comment: "ok" },
+      );
+      await edit({ priority: "Media" }, 400);
+      await call("DELETE", url, 204, a);
+    },
+  );
+  const add = (title, priority, token = a) =>
+    call("POST", "tasks", 201, token, { title, priority });
+  const x = await add("Comprar CAFÉ", "Media");
+  const y = await add("Cafetería local", "Alta");
+  const z = await add("Granos de café", "Baja");
+  const w = await add("Comprar papel", "Alta");
+  await add("Otro café", "Alta", b);
+  await call("PATCH", "tasks/" + y.id, 200, a, progress);
+  await call("PATCH", "tasks/" + z.id, 200, a, progress);
+  await call("PATCH", "tasks/" + z.id, 200, a, done);
+  const check = async (query, ...expected) =>
+    assert.deepEqual(
+      (await call("GET", "tasks?" + query, 200, a)).items.map((row) => row.id),
+      expected.map((row) => row.id),
+    );
+  await t.test(
+    "OR por campo, AND entre campos, acentos y aislamiento",
+    async () => {
+      await check("title=AfÉ", x, y, z);
+      await check("title=granos&title=papel", z, w);
+      await check(
+        "status=Pendiente&status=En%20proceso&title=cafe&priority=Media&priority=Alta",
+        x,
+        y,
+      );
+      await check("priority=Baja&priority=Media", x, z);
+      await check("status=Completada&priority=Alta");
+      await check("title=.*");
+    },
+  );
+  await t.test("Orden por fecha y prioridad", async () => {
+    await check("", x, y, z, w);
+    await check("sortBy=createdAt&order=desc", w, z, y, x);
+    await check("sortBy=priority", z, x, y, w);
+    await check("sortBy=priority&order=desc", w, y, x, z);
+  });
+  await t.test("Filtros inválidos", async () => {
+    for (const query of [
+      "title=%20",
+      "title=" + "a".repeat(101),
+      "status=Otra",
+      "priority=Urgente",
+      "sortBy=title",
+      "order=asc&order=desc",
+      "order=x",
+      "extra=x",
+    ])
+      await call("GET", "tasks?" + query, 400, a);
+  });
+  const list = (query = "") => call("GET", "tasks?" + query, 200, a);
+  await t.test("Página vacía, fuera de rango y tamaño máximo", async () => {
+    assert.deepEqual(await list("title=inexistente"), {
+      items: [],
+      pagination: {
+        page: 1,
+        pageSize: 10,
+        totalItems: 0,
+        totalPages: 0,
+        hasNextPage: false,
+        hasPreviousPage: false,
+      },
+    });
+    assert.deepEqual(await list("page=3&pageSize=2"), {
+      items: [],
+      pagination: {
+        page: 3,
+        pageSize: 2,
+        totalItems: 4,
+        totalPages: 2,
+        hasNextPage: false,
+        hasPreviousPage: true,
+      },
+    });
+    assert.equal((await list("pageSize=100")).items.length, 4);
+  });
+  await t.test("Paginación inválida", async () => {
+    for (const key of ["page", "pageSize"]) {
+      for (const value of [
+        "",
+        "0",
+        "-1",
+        "1.5",
+        "1e1",
+        "abc",
+        "9007199254740992",
+        "1&" + key + "=2",
+      ])
+        await call("GET", "tasks?" + key + "=" + value, 400, a);
+    }
+    await call("GET", "tasks?pageSize=101", 400, a);
+  });
+  await t.test(
+    "Filtra y ordena antes de paginar, sin contar tareas ajenas",
+    async () => {
+      const page = await list(
+        "title=cafe&status=Pendiente&status=En%20proceso&sortBy=priority&order=desc&pageSize=1&page=2",
+      );
+      assert.deepEqual(page.items, [x]);
+      assert.deepEqual(page.pagination, {
+        page: 2,
+        pageSize: 1,
+        totalItems: 2,
+        totalPages: 2,
+        hasNextPage: false,
+        hasPreviousPage: true,
+      });
+    },
+  );
+  await t.test("Páginas independientes para las tres columnas", async () => {
+    const column = (status, page) =>
+      list(new URLSearchParams({ status, page, pageSize: 1 }));
+    const pending = await column("Pendiente", 1);
+    assert.deepEqual(pending.items, [x]);
+    assert.deepEqual(pending.pagination, {
+      page: 1,
+      pageSize: 1,
+      totalItems: 2,
+      totalPages: 2,
+      hasNextPage: true,
+      hasPreviousPage: false,
+    });
+    const [second, active, completed] = await Promise.all([
+      column("Pendiente", 2),
+      column("En proceso", 1),
+      column("Completada", 1),
+    ]);
+    assert.deepEqual(second.items, [w]);
+    assert.equal(active.items[0].id, y.id);
+    assert.equal(completed.items[0].id, z.id);
+    for (const result of [active, completed])
+      assert.deepEqual(result.pagination, {
+        page: 1,
+        pageSize: 1,
+        totalItems: 1,
+        totalPages: 1,
+        hasNextPage: false,
+        hasPreviousPage: false,
+      });
+    await call("PATCH", "tasks/" + w.id, 200, a, progress);
+    assert.deepEqual((await column("Pendiente", 2)).items, []);
+    assert.equal((await column("En proceso", 2)).items[0].id, w.id);
+    assert.deepEqual(await column("Completada", 1), completed);
+  });
+  await t.test(
+    "Por defecto entrega diez y deja el resto en la página siguiente",
+    async () => {
+      for (let i = 0; i < 7; i++) await create("Extra " + i);
+      const first = await list(),
+        last = await list("page=2");
+      assert.equal(first.items.length, 10);
+      assert.equal(last.items.length, 1);
+      assert.equal(
+        new Set([...first.items, ...last.items].map((task) => task.id)).size,
+        11,
+      );
+      assert.deepEqual(first.pagination, {
+        page: 1,
+        pageSize: 10,
+        totalItems: 11,
+        totalPages: 2,
+        hasNextPage: true,
+        hasPreviousPage: false,
+      });
+    },
+  );
+  await t.test("Swagger", async () => {
+    for (const url of [
+      "/api/docs",
+      "/docs.js",
+      "/swagger/swagger-ui-bundle.js",
+      "/swagger/swagger-ui.css",
+      "/openapi.json",
+    ]) {
+      const res = await fetch(origin + url);
+      assert.equal(res.status, 200);
+      if (url.endsWith("json")) {
+        const doc = await res.json();
+        assert.ok(doc.paths["/api/tasks/{id}"].patch);
+        assert.deepEqual(
+          doc.paths["/api/tasks"].get.parameters.map((p) => p.name),
+          [
+            "status",
+            "priority",
+            "title",
+            "sortBy",
+            "order",
+            "page",
+            "pageSize",
+          ],
+        );
+        assert.equal(
+          doc.paths["/api/tasks"].get.responses[200].content["application/json"]
+            .schema.$ref,
+          "#/components/schemas/TaskPage",
+        );
+        assert.deepEqual(doc.components.schemas.TaskPage.required, [
+          "items",
+          "pagination",
+        ]);
+        for (const key of ["priority", "createdAt"])
+          assert.ok(doc.components.schemas.Task.required.includes(key));
+      } else await res.arrayBuffer();
+    }
+  });
+});
