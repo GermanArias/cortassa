@@ -5,3 +5,4 @@ process.env.CORTASSA_DB_PATH = resolve(
   ".next",
   "test-" + randomUUID() + ".sqlite",
 );
+delete process.env.VERCEL;

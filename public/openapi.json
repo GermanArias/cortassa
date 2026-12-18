@@ -3,7 +3,7 @@
   "info": {
     "title": "Cortassa | Tareas",
     "version": "2.2.0",
-    "description": "Iniciá sesión y pegá token en Authorize. JWT válido por una hora. SQLite local con datos persistentes por usuario. JSON de hasta 4096 bytes. Solo se permite Pendiente → En proceso → Completada."
+    "description": "Iniciá sesión y pegá token en Authorize. JWT válido por una hora. Persistencia por usuario en SQLite local o Turso en Vercel. JSON de hasta 4096 bytes. Solo se permite Pendiente → En proceso → Completada."
   },
   "security": [
     {

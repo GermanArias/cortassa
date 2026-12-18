@@ -4,7 +4,7 @@ import {
   type TaskQuery,
   type Repository,
 } from "@/Contract";
-import { database, transaction } from "@/Database/connection";
+import { type Session, transaction } from "@/Database/connection";
 import { normalize } from "@/Database/text";
 import { catalogId } from "./catalogs";
 
@@ -17,25 +17,21 @@ function serialize(row: Record<string, unknown>): Task {
   const { comment, ...task } = row;
   return { ...task, ...(comment ? { comment } : {}) } as Task;
 }
-function owned(owner: number, id: number) {
-  const db = database();
-  const row = db
-    .prepare(
-      "SELECT " +
-        projection +
-        tables +
-        " WHERE t.userId=? AND t.id=? AND t.deletedAt IS NULL",
-    )
-    .get(owner, id);
+async function owned(db: Session, owner: number, id: number) {
+  const row = await db.get(
+    "SELECT " +
+      projection +
+      tables +
+      " WHERE t.userId=? AND t.id=? AND t.deletedAt IS NULL",
+    owner,
+    id,
+  );
   if (row) return serialize(row);
-  if (
-    db.prepare("SELECT 1 FROM Tasks WHERE id=? AND deletedAt IS NULL").get(id)
-  )
+  if (await db.get("SELECT 1 FROM Tasks WHERE id=? AND deletedAt IS NULL", id))
     throw new ApiError(403, "Acceso denegado");
   throw new ApiError(404, "Tarea inexistente");
 }
 function list(owner: number, query: TaskQuery) {
-  const db = database();
   const clauses = ["t.userId=?", "t.deletedAt IS NULL"];
   const params: (number | string)[] = [owner];
   if (query.status) {
@@ -66,99 +62,95 @@ function list(owner: number, query: TaskQuery) {
     .map((field) => field + direction)
     .join(",");
   const { page, pageSize } = query;
-  return transaction(
-    db,
-    () => {
-      const totalItems = Number(
-        db
-          .prepare("SELECT count(*) AS total FROM Tasks t" + where)
-          .get(...params)!.total,
-      );
-      const totalPages = Math.ceil(totalItems / pageSize);
-      const items =
-        page > totalPages
-          ? []
-          : db
-              .prepare(
-                "SELECT " +
-                  projection +
-                  tables +
-                  where +
-                  " ORDER BY " +
-                  order +
-                  " LIMIT ? OFFSET ?",
-              )
-              .all(...params, pageSize, (page - 1) * pageSize)
-              .map(serialize);
-      return {
-        items,
-        pagination: {
-          page,
-          pageSize,
-          totalItems,
-          totalPages,
-          hasNextPage: page < totalPages,
-          hasPreviousPage: page > 1,
-        },
-      };
-    },
-    false,
-  );
+  return transaction(async (db) => {
+    const totalItems = Number(
+      (await db.get(
+        "SELECT count(*) AS total FROM Tasks t" + where,
+        ...params,
+      ))!.total,
+    );
+    const totalPages = Math.ceil(totalItems / pageSize);
+    const items =
+      page > totalPages
+        ? []
+        : (
+            await db.all(
+              "SELECT " +
+                projection +
+                tables +
+                where +
+                " ORDER BY " +
+                order +
+                " LIMIT ? OFFSET ?",
+              ...params,
+              pageSize,
+              (page - 1) * pageSize,
+            )
+          ).map(serialize);
+    return {
+      items,
+      pagination: {
+        page,
+        pageSize,
+        totalItems,
+        totalPages,
+        hasNextPage: page < totalPages,
+        hasPreviousPage: page > 1,
+      },
+    };
+  }, false);
 }
 export const repository: Repository = {
   list,
   create(owner, title, priority) {
-    const db = database();
-    return transaction(db, () => {
+    return transaction(async (db) => {
       const now = new Date().toISOString();
-      const { lastInsertRowid } = db
-        .prepare(
-          `INSERT INTO Tasks(userId,title,normalizedTitle,statusId,priorityId,createdAt,updatedAt)
+      const { lastInsertRowid } = await db.run(
+        `INSERT INTO Tasks(userId,title,normalizedTitle,statusId,priorityId,createdAt,updatedAt)
 VALUES (?,?,?,?,?,?,?)`,
-        )
-        .run(
-          owner,
-          title,
-          normalize(title),
-          catalogId("statuses", "Pendiente"),
-          catalogId("priorities", priority),
-          now,
-          now,
-        );
-      return owned(owner, Number(lastInsertRowid));
+        owner,
+        title,
+        normalize(title),
+        await catalogId(db, "statuses", "Pendiente"),
+        await catalogId(db, "priorities", priority),
+        now,
+        now,
+      );
+      return await owned(db, owner, Number(lastInsertRowid));
     });
   },
   update(owner, id, input, validateChange) {
-    const db = database();
-    return transaction(db, () => {
-      const task = owned(owner, id);
+    return transaction(async (db) => {
+      const task = await owned(db, owner, id);
       validateChange(task, input);
       const now = new Date().toISOString();
-      const next = input.status ? catalogId("statuses", input.status) : null;
+      const next = input.status
+        ? await catalogId(db, "statuses", input.status)
+        : null;
       if (next !== null) {
-        const allowed = db
-          .prepare(
-            `SELECT 1 FROM TaskStatusTransitions tr
+        const allowed = await db.get(
+          `SELECT 1 FROM TaskStatusTransitions tr
           JOIN Tasks t ON t.statusId=tr.fromStatusId
           WHERE t.id=? AND t.userId=? AND tr.toStatusId=?`,
-          )
-          .get(id, owner, next);
+          id,
+          owner,
+          next,
+        );
         if (!allowed) throw new ApiError(400, "Transición inválida");
       }
       const priority = input.priority
-        ? catalogId("priorities", input.priority)
+        ? await catalogId(db, "priorities", input.priority)
         : null;
       const title = input.title ?? task.title;
       const comment =
         input.comment === undefined ? task.comment : input.comment;
       const completedAt =
         input.status === "Completada" ? now : task.completedAt;
-      db.prepare(
+      await db.run(
         `UPDATE Tasks
         SET title=?, normalizedTitle=?, comment=?, updatedAt=?, completedAt=?,
             statusId=COALESCE(?,statusId), priorityId=COALESCE(?,priorityId)
         WHERE id=? AND userId=? AND deletedAt IS NULL`,
-      ).run(
         title,
         normalize(title),
         comment || null,
@@ -169,17 +161,20 @@ VALUES (?,?,?,?,?,?,?)`,
         id,
         owner,
       );
-      return owned(owner, id);
+      return await owned(db, owner, id);
     });
   },
   remove(owner, id) {
-    const db = database();
-    transaction(db, () => {
-      owned(owner, id);
+    return transaction(async (db) => {
+      await owned(db, owner, id);
       const now = new Date().toISOString();
-      db.prepare(
+      await db.run(
         "UPDATE Tasks SET deletedAt=?,updatedAt=? WHERE id=? AND userId=? AND deletedAt IS NULL",
-      ).run(now, now, id, owner);
+        now,
+        now,
+        id,
+        owner,
+      );
     });
   },
 };

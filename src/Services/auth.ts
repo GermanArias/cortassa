@@ -20,7 +20,7 @@ export async function login({
   username: string;
   password: string;
 }) {
-  const user = activeUser(username);
+  const user = await activeUser(username);
   const stored = user?.passwordHash ?? dummyHash;
   const [salt, hash] = stored.split(":");
   if (active >= 2) throw new ApiError(400, "Reintentá en unos segundos");
@@ -64,7 +64,7 @@ export async function authenticate(req: Request) {
       requiredClaims: ["exp", "sub", "iat"],
     });
     if (payload.sub) {
-      const user = activeUser(payload.sub);
+      const user = await activeUser(payload.sub);
       if (user) return user.id;
     }
   } catch {}

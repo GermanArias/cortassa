@@ -1,8 +1,11 @@
-import { database } from "@/Database/connection";
+import { transaction } from "@/Database/connection";
 export function activeUser(username: string) {
-  return database()
-    .prepare(
-      "SELECT id,passwordHash FROM Users WHERE username=? AND isActive=1 AND deletedAt IS NULL",
-    )
-    .get(username) as { id: number; passwordHash: string } | undefined;
+  return transaction(
+    async (db) =>
+      (await db.get(
+        "SELECT id,passwordHash FROM Users WHERE username=? AND isActive=1 AND deletedAt IS NULL",
+        username,
+      )) as { id: number; passwordHash: string } | undefined,
+    false,
+  );
 }

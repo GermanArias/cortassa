@@ -86,14 +86,11 @@ Detené el servidor y cerrá cualquier visor de SQLite. Copiá la carpeta de dat
 
 Para verificar el respaldo, duplicalo en otra carpeta y apuntá `CORTASSA_DB_PATH` a esa copia de trabajo. Comprobá el acceso y las tareas antes de restaurar nada sobre el original. Volvé luego a la ruta habitual. Guardá las credenciales por separado. La base contiene datos de usuarios y hashes. No subas la base, sus copias ni `.env.local` a GitHub, al chat o a un despliegue.
 
-## 6. Más adelante, SQLite Cloud y una Preview
+## 6. Persistencia en Vercel
 
-Esta etapa es opcional y requiere una implementación adicional.
+En Vercel, el servidor usa Turso mediante `@libsql/client/web`. La integración proporciona `TURSO_DATABASE_URL` y `TURSO_AUTH_TOKEN`. Mantené ambas variables en el servidor. La base remota se inicializa mediante las mismas migraciones y datos de demostración que en local. Los datos de la PC quedan separados.
 
-1. Cuando decidas avanzar, verificá la disponibilidad y los límites del plan gratuito de SQLite Cloud. Si te conviene, creá la cuenta y una base exclusiva para pruebas con datos ficticios.
-2. Implementá y probá un adaptador para el servicio remoto. `node:sqlite` abre archivos locales. Pegar una URL de nube en `CORTASSA_DB_PATH` no conecta la aplicación a SQLite Cloud.
-3. Configurá la conexión del adaptador y credenciales de prueba independientes como secretos de servidor en Vercel, solo para **Preview** y la rama de pruebas. No uses el prefijo `NEXT_PUBLIC_` ni compartas los valores por chat.
-4. Creá una Preview de acceso restringido. Verificá las migraciones, el aislamiento entre cuentas y la persistencia tras un nuevo despliegue de prueba. Mantené producción y sus variables sin cambios.
+Para una Preview, conectá una base de pruebas independiente y usá secretos de autenticación exclusivos de ese entorno. No ejecutes las pruebas automatizadas contra producción.
 
 ## 7. Modelo entidad-relación
 

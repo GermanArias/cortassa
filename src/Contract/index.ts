@@ -67,15 +67,15 @@ export type TaskQuery = {
   order: Settings["sortOrder"];
 };
 export interface Repository {
-  list(owner: number, query: TaskQuery): TaskPage;
-  create(owner: number, title: string, priority: Priority): Task;
+  list(owner: number, query: TaskQuery): Promise<TaskPage>;
+  create(owner: number, title: string, priority: Priority): Promise<Task>;
   update(
     owner: number,
     id: number,
     change: Change,
     validate: (current: Task, change: Change) => void,
-  ): Task;
-  remove(owner: number, id: number): void;
+  ): Promise<Task>;
+  remove(owner: number, id: number): Promise<void>;
 }
 export class ApiError extends Error {
   constructor(

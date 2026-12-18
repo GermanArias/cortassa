@@ -18,7 +18,7 @@ export class TaskService {
     return this.repo.update(owner, id, input, validateChange);
   }
   remove(owner: number, id: number) {
-    this.repo.remove(owner, id);
+    return this.repo.remove(owner, id);
   }
 }
 export const tasks = new TaskService(repository);
