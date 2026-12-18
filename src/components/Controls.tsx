@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { states, priorities } from "@/Contract";
+import { usePreferences } from "@/hooks/useProfile";
 import { defaults, type Filters } from "@/lib/tasks-api";
 function toggle<T>(items: T[], item: T) {
   return items.includes(item)
@@ -15,6 +15,7 @@ export function Controls({
   change: (next: Filters) => void;
   busy: boolean;
 }) {
+  const { states, priorities } = usePreferences();
   const [text, setText] = useState(value.title);
   useEffect(() => {
     setText(value.title);

@@ -5,8 +5,9 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { states, type Task } from "@/Contract";
-import { defaults, type Filters, tasksApi, type Action } from "@/lib/tasks-api";
+import { usePreferences } from "./useProfile";
+import { type SettingsPatch, type Task } from "@/Contract";
+import { type Filters, tasksApi, type Action } from "@/lib/tasks-api";
 
 export function useTasks(token: string, expire: () => void) {
   const client = useQueryClient();
@@ -17,17 +18,28 @@ export function useTasks(token: string, expire: () => void) {
     return () => controller.current?.abort();
   }, []);
   const [page, setPage] = useState(1);
-  const [size, setSize] = useState(() => {
-    try {
-      const n = Number(localStorage.getItem("cortassa.listSize"));
-      if ([5, 10, 20].includes(n)) return n;
-    } catch {}
-    return 10;
-  });
-  const [board, setBoard] = useState(false);
-  const [filters, setFilters] = useState(defaults);
+  const { states, settings, save } = usePreferences();
+  const size = settings.pageSize;
+  const board = settings.defaultView === "board";
+  const setBoard = (next: boolean) =>
+    save({ defaultView: next ? "board" : "list" });
+  const [title, setTitle] = useState("");
+  const filters: Filters = {
+    ...settings.filters,
+    title,
+    sortBy: settings.sortBy,
+    order: settings.sortOrder,
+  };
   function update(next: Filters) {
-    setFilters(next);
+    const patch: SettingsPatch = {};
+    if (next.sortBy !== filters.sortBy) patch.sortBy = next.sortBy;
+    if (next.order !== filters.order) patch.sortOrder = next.order;
+    for (const key of ["statuses", "priorities"] as const) {
+      if (JSON.stringify(next[key]) !== JSON.stringify(filters[key]))
+        patch.filters = { ...patch.filters, [key]: next[key] };
+    }
+    save(patch);
+    setTitle(next.title);
     setPage(1);
   }
   const status =
@@ -80,10 +92,7 @@ export function useTasks(token: string, expire: () => void) {
   });
   function navigate(n: number, s: number) {
     setPage(n);
-    setSize(s);
-    try {
-      localStorage.setItem("cortassa.listSize", String(s));
-    } catch {}
+    if (s !== size) save({ pageSize: s });
     window.scrollTo(0, 0);
   }
   return {

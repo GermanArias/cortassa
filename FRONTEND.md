@@ -1,24 +1,31 @@
 # Cortassa · Guía de implementación para el Chat Front
 
-## Encargo
+La rama `codex/sqlite-migration` usa SQLite local. Ver [guía de configuración y diagrama](GUIA_SQLITE.md).
 
-Desarrollá la interfaz de una lista de tareas personal con flujo Kanban en el proyecto Next.js existente. Integrala con la API real y probala con los dos usuarios. La aplicación está destinada a Vercel y guarda las tareas exclusivamente en la memoria del proceso del servidor.
+## Preferencias por usuario
 
-El usuario quiere consultas breves antes de avanzar ante dudas o propuestas. Respetá las reglas confirmadas de este documento. La presentación visual y la interacción todavía están abiertas. Antes de implementar, consultá en un solo mensaje las decisiones pendientes que afecten el alcance. No cambies el contrato ni agregues persistencia.
+Al ingresar, usar el JWT en `GET /api/settings`, `GET /api/catalogs/statuses` y `GET /api/catalogs/priorities`. Cada catálogo devuelve objetos activos con id, code, name y displayOrder. Enviar name para los filtros y las tareas.
 
-### Decisiones pendientes para consultar
+```json
+{
+  "theme": "light",
+  "defaultView": "list",
+  "pageSize": 10,
+  "sortBy": "createdAt",
+  "sortOrder": "desc",
+  "filters": {"statuses": [], "priorities": []},
+  "columns": {"Pendiente": 10, "En proceso": 10, "Completada": 10}
+}
+```
 
-- ¿Qué estilo visual, colores y nombre visible preferís? ¿Tenés una referencia?
-- ¿Te sirve un tablero de tres columnas en escritorio y secciones apiladas en móvil? ¿Querés también arrastrar tarjetas o alcanza con botones?
-- ¿Aceptás que haya que iniciar sesión al recargar si el JWT se conserva solo en memoria?
-- ¿Querés confirmación antes de eliminar y un aviso visible sobre la memoria temporal?
+Guardar al modificar con `PATCH /api/settings`. Por ejemplo, `{"theme":"dark","defaultView":"board","filters":{"priorities":["Alta"]},"columns":{"Pendiente":5}}`. Devuelve 200 con las preferencias completas. Un arreglo vacío desactiva el filtro. Tamaños válidos de 5, 10 o 20. Los campos omitidos, incluso anidados, se conservan. El servidor rechaza con 400 la búsqueda, el número de página, las claves desconocidas, los filtros duplicados y cuerpos vacíos.
 
-El recorrido y la organización de componentes que siguen son propuestas de interfaz. Los estados, campos, permisos y códigos HTTP describen el backend implementado.
+Serializar escrituras y ofrecer reintento si falla la conexión. Al volver a ingresar, restaurar las preferencias personales, reiniciar la búsqueda y la página actual. Mantener el JWT solo en memoria.
 
 ## Punto de partida
 
 - Next.js 16.5.2 con App Router, React 19.3.1, TypeScript estricto, Zod 4 y alias `@/*` hacia `src/*`.
-- El proyecto ya tiene rutas bajo `src/app/api`. Faltan el layout raíz, las páginas y los estilos. No inicialices otro proyecto. No hay librería visual ni de arrastre instalada.
+- React y TanStack Query consumen las rutas de `src/app/api`.
 - [Contrato TypeScript](src/Contract/index.ts) · [Validadores](src/Validation/index.ts) · [Reglas de tareas](src/Services/tasks.ts) · [Autenticación](src/Services/auth.ts) · [Respuestas HTTP](src/Endpoints/http.ts).
 - [OpenAPI exportable](public/openapi.json) · [Swagger local](http://localhost:3000/api/docs) · [Configuración local](README.md) · [Pruebas HTTP](tests/api.test.mjs).
 - La API y la interfaz comparten origen. Usá rutas relativas. No fijes localhost en el código ni expongas variables privadas al navegador.
@@ -37,13 +44,15 @@ type LoginResponse = { token: string }
 type ApiFailure = { error: string }
 ```
 
-Para validar formularios en ejecución, importá los esquemas como valores y aplicá `safeParse`. Usá `change` para validar el PATCH y `z.input` para permitir que el POST omita la prioridad. Evitá importar Services, RepositoryInMemory y Endpoints en componentes cliente.
+Para validar formularios en ejecución, importá los esquemas como valores y aplicá `safeParse`. Usá `change` para validar el PATCH y `z.input` para permitir que el POST omita la prioridad. Evitá importar Services, RepositorySQLite y Endpoints en componentes cliente.
 
 | Campo de Task | Tipo y reglas |
 | --- | --- |
 | id | Entero positivo autoincremental, asignado por el servidor. Puede haber saltos entre tareas del mismo usuario. |
 | title | String obligatorio al crear y editable mientras la tarea esté abierta. Entre 5 y 100 caracteres después de trim(). Solo espacios es inválido. |
 | status | Exactamente `Pendiente`, `En proceso` o `Completada`. Respetar mayúsculas y espacios. |
+| updatedAt | Última modificación UTC. |
+| completedAt | Fecha UTC de finalización o null. |
 | createdAt | String ISO 8601 UTC de solo lectura. |
 | priority | Baja, Media (predeterminada) o Alta. |
 | comment | String opcional al completar y editable una vez completada. Hasta 100 caracteres después de trim(). Si queda vacío, la propiedad se omite. |
@@ -158,7 +167,7 @@ Content-Type: application/json
 {"title":"  Revisar informe  "}
 ```
 
-Respuesta 201 · `{"id":7,"createdAt":"2026-12-16T15:30:00.000Z","priority":"Media","title":"Revisar informe","status":"Pendiente"}`.
+Respuesta 201 · `{"id":7,"createdAt":"2026-12-16T15:30:00.000Z","updatedAt":"2026-12-16T15:30:00.000Z","completedAt":null,"priority":"Media","title":"Revisar informe","status":"Pendiente"}`.
 
 ```http
 PATCH /api/tasks/7
@@ -168,7 +177,7 @@ Content-Type: application/json
 {"status":"En proceso"}
 ```
 
-Respuesta 200 · `{"id":7,"createdAt":"2026-12-16T15:30:00.000Z","priority":"Media","title":"Revisar informe","status":"En proceso"}`.
+Respuesta 200 · `{"id":7,"createdAt":"2026-12-16T15:30:00.000Z","updatedAt":"2026-12-16T15:30:00.000Z","completedAt":null,"priority":"Media","title":"Revisar informe","status":"En proceso"}`.
 
 ```http
 PATCH /api/tasks/7
@@ -178,14 +187,14 @@ Content-Type: application/json
 {"status":"Completada","comment":"  Aprobado  "}
 ```
 
-Respuesta 200 · `{"id":7,"createdAt":"2026-12-16T15:30:00.000Z","priority":"Media","title":"Revisar informe","status":"Completada","comment":"Aprobado"}`.
+Respuesta 200 · `{"id":7,"createdAt":"2026-12-16T15:30:00.000Z","updatedAt":"2026-12-16T15:30:00.000Z","completedAt":"2026-12-16T15:30:00.000Z","priority":"Media","title":"Revisar informe","status":"Completada","comment":"Aprobado"}`.
 
 ```http
 GET /api/tasks
 Authorization: Bearer <JWT>
 ```
 
-Respuesta 200 si solo existe esa tarea en el proceso actual.
+Respuesta 200 si solo existe esa tarea para la cuenta.
 
 ```json
 {
@@ -193,6 +202,8 @@ Respuesta 200 si solo existe esa tarea en el proceso actual.
     {
       "id": 7,
       "createdAt": "2026-12-16T15:30:00.000Z",
+      "updatedAt": "2026-12-16T15:31:00.000Z",
+      "completedAt": "2026-12-16T15:31:00.000Z",
       "priority": "Media",
       "title": "Revisar informe",
       "status": "Completada",
@@ -215,7 +226,7 @@ DELETE /api/tasks/7
 Authorization: Bearer <JWT>
 ```
 
-Respuesta 204 sin contenido. No llames a `response.json()` en ese caso. El siguiente GET en la misma instancia devolverá `items: []` y totales en cero.
+Respuesta 204 sin contenido. No llames a `response.json()` en ese caso. El siguiente GET de la cuenta devolverá `items: []` y totales en cero.
 
 ## Recorrido de interfaz propuesto
 
@@ -252,14 +263,12 @@ Los errores controlados tienen forma `{"error":"Transición inválida"}`. Decid�
 | 401 en login | Mostrar “Usuario o contraseña incorrectos” sin indicar cuál falló. |
 | 401 en tareas | Limpiar sesión y datos. Pedir nuevo ingreso. El JWT vence a la hora. |
 | 403 | La tarea pertenece a otra cuenta. Mostrar acceso denegado y recargar la lista propia. No cerrar la sesión. |
-| 404 | La tarea no existe en el proceso actual. Avisar y ofrecer actualizar. |
+| 404 | La tarea no existe para la cuenta. Avisar y ofrecer actualizar. |
 | 500, red o tiempo agotado | Mostrar error recuperable. Si falló una escritura, comprobar la lista antes de repetirla para evitar duplicados. |
 
-### Memoria y Vercel
+### Persistencia y bajas
 
-El mapa de tareas y el contador viven en un proceso Node.js. En Vercel las solicitudes pueden llegar a procesos diferentes. Se pueden observar listas vacías, tareas distintas con el mismo ID o respuestas 403/404 tras una creación exitosa. Un JWT válido no garantiza continuidad del estado.
-
-No ocultes esa limitación guardando tareas en localStorage, IndexedDB o servicios externos. Si una respuesta contradice lo mostrado, interrumpí la acción y ofrecé actualizar. El contrato no tiene versiones ni identificadores globales para distinguir todas las colisiones. No prometas recuperación. Para una demostración reproducible usá una sola instancia local.
+SQLite conserva las tareas y preferencias al reiniciar. DELETE realiza una baja lógica sin exponer deletedAt y sin restauración desde la interfaz. Las eliminadas quedan fuera de los resultados, los totales y la paginación. El cambio de comentario conserva completedAt.
 
 ## Seguridad, accesibilidad y calidad
 
@@ -284,7 +293,7 @@ npm test
 npm start -- -H 127.0.0.1
 ```
 
-El comando npm test compila y ejecuta las pruebas HTTP existentes en una instancia aislada. Estas pruebas no cubren la interfaz. Agregá pruebas del flujo visual y documentá cómo ejecutarlas. Para simular la pérdida de estado, creá tareas, detené el servidor, volvé a ejecutar npm start en el mismo puerto y consultá de nuevo. La lista empieza vacía. No vuelvas a usar IDs anteriores.
+Ejecutá `npm test` y después `npm run test:browser` con Edge. Verificá la recuperación de preferencias al volver a ingresar y el aislamiento entre cuentas.
 
 ### Lista de aceptación
 

@@ -1,4 +1,5 @@
 import "@/lib/zod-client";
+import { Eye, EyeOff } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { credentials } from "@/Validation";
 import { login, type Session } from "@/lib/auth";
@@ -69,7 +70,7 @@ export default function LoginForm({
           onClick={() => show(!visible)}
           aria-label={visible ? "Ocultar contraseña" : "Mostrar contraseña"}
         >
-          {visible ? "Ocultar" : "Mostrar"}
+          {visible ? <EyeOff size={20} /> : <Eye size={20} />}
         </button>
       </div>
       {error && <p role="alert">{error}</p>}

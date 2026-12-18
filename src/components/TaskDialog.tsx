@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { priorities } from "@/Contract";
+import { usePreferences } from "@/hooks/useProfile";
 import { type Action } from "@/lib/tasks-api";
 import { create, change } from "@/Validation";
 const headings = {
@@ -23,6 +23,7 @@ export function TaskDialog({
   busy: boolean;
   error: string;
 }) {
+  const { priorities } = usePreferences();
   const ref = useRef<HTMLDialogElement>(null);
   const [text, setText] = useState(
     action.kind === "edit"
@@ -133,7 +134,13 @@ export function TaskDialog({
               id="priority"
               name="priority"
               disabled={busy}
-              defaultValue={creating ? "Media" : action.task.priority}
+              defaultValue={
+                creating
+                  ? priorities.includes("Media")
+                    ? "Media"
+                    : priorities[0]
+                  : action.task.priority
+              }
             >
               {priorities.map((p) => (
                 <option key={p}>{p}</option>

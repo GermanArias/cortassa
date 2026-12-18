@@ -1,3 +1,5 @@
+import "./isolated-db.mjs";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import assert from "node:assert/strict";
 import next from "next";
@@ -42,7 +44,25 @@ test("API en una instancia local aislada", async (t) => {
       method + " " + path + " " + raw.slice(0, 80),
     );
     if (code === 204) return assert.equal(raw, "");
-    return JSON.parse(raw);
+    const result = JSON.parse(raw);
+    if (path.startsWith("tasks") && res.ok) {
+      for (const task of result.items ?? [result]) {
+        assert.equal(new Date(task.updatedAt).toISOString(), task.updatedAt);
+        assert.ok(task.updatedAt >= task.createdAt);
+        if (task.status === "Completada") {
+          assert.equal(
+            new Date(task.completedAt).toISOString(),
+            task.completedAt,
+          );
+          assert.ok(task.completedAt <= task.updatedAt);
+        } else assert.equal(task.completedAt, null);
+        assert.equal("deletedAt" in task, false);
+        // Las comparaciones del contrato original no dependen del reloj.
+        delete task.updatedAt;
+        delete task.completedAt;
+      }
+    }
+    return result;
   }
   const login = (i) =>
     call("POST", "auth/login", 200, null, {
@@ -427,6 +447,93 @@ test("API en una instancia local aislada", async (t) => {
       });
     },
   );
+  await t.test(
+    "Catálogos y preferencias aisladas con PATCH parcial",
+    async () => {
+      for (const route of [
+        "settings",
+        "catalogs/statuses",
+        "catalogs/priorities",
+      ])
+        await call("GET", route, 401);
+      assert.deepEqual(
+        (await call("GET", "catalogs/statuses", 200, a)).map((x) => x.name),
+        ["Pendiente", "En proceso", "Completada"],
+      );
+      assert.deepEqual(
+        (await call("GET", "catalogs/priorities", 200, a)).map((x) => x.name),
+        ["Baja", "Media", "Alta"],
+      );
+      const defaults = await call("GET", "settings", 200, b);
+      const save = (patch, code = 200) =>
+        call("PATCH", "settings", code, a, patch);
+      const input = {
+        theme: "dark",
+        defaultView: "board",
+        pageSize: 5,
+        sortBy: "priority",
+        sortOrder: "asc",
+        filters: { statuses: ["Pendiente"], priorities: ["Alta"] },
+        columns: { Pendiente: 20 },
+      };
+      const stored = await save(input);
+      assert.deepEqual(stored, {
+        ...input,
+        columns: { Pendiente: 20, "En proceso": 10, Completada: 10 },
+      });
+      const changed = await save({ filters: { statuses: [] } });
+      assert.deepEqual(changed, {
+        ...stored,
+        filters: { statuses: [], priorities: ["Alta"] },
+      });
+      for (const patch of [
+        {},
+        { theme: "x" },
+        { columns: { X: 5 } },
+        { pageSize: 0 },
+        { page: 2 },
+        { userId: 2 },
+        { filters: { title: "texto" } },
+        { filters: { statuses: ["Pendiente", "Pendiente"] } },
+        { theme: "light", columns: { Pendiente: 7 } },
+      ])
+        await save(patch, 400);
+      assert.deepEqual(await call("GET", "settings", 200, a), changed);
+      assert.deepEqual(await call("GET", "settings", 200, b), defaults);
+    },
+  );
+  await t.test(
+    "Integridad del esquema, borrado lógico y transiciones normalizadas",
+    async () => {
+      const db = new DatabaseSync(process.env.CORTASSA_DB_PATH);
+      try {
+        assert.equal(
+          db
+            .prepare(
+              "SELECT count(*) n FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+            )
+            .get().n,
+          10,
+        );
+        assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+        assert.equal(
+          db
+            .prepare("SELECT count(*) n FROM Tasks WHERE deletedAt IS NOT NULL")
+            .get().n,
+          13,
+        );
+        db.exec(
+          "DELETE FROM TaskStatusTransitions WHERE fromStatusId=1 AND toStatusId=2",
+        );
+        await call("PATCH", "tasks/" + x.id, 400, a, progress);
+        db.exec("INSERT INTO TaskStatusTransitions VALUES (1,2)");
+        db.exec("UPDATE Users SET isActive=0 WHERE username='UsuarioPrueba2'");
+        await call("GET", "tasks", 401, b);
+      } finally {
+        db.close();
+      }
+    },
+  );
   await t.test("Swagger", async () => {
     for (const url of [
       "/api/docs",
@@ -478,7 +585,14 @@ test("API en una instancia local aislada", async (t) => {
           "items",
           "pagination",
         ]);
-        for (const key of ["priority", "createdAt"])
+        for (const path of [
+          "/api/catalogs/statuses",
+          "/api/catalogs/priorities",
+          "/api/settings",
+        ])
+          assert.ok(doc.paths[path].get.responses[200]);
+        assert.ok(doc.paths["/api/settings"].patch.responses[400]);
+        for (const key of ["priority", "createdAt", "updatedAt", "completedAt"])
           assert.ok(doc.components.schemas.Task.required.includes(key));
       } else await res.arrayBuffer();
     }

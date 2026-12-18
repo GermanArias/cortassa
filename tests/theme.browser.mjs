@@ -66,7 +66,7 @@ test("CSP, tema, autenticación y gestión de tareas en producción", async (t) 
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await page.reload();
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
 
   expect(policies[0]).toMatch(/'nonce-[^']+'/);
   expect(policies[0]).not.toEqual(policies[1]);
@@ -89,18 +89,34 @@ test("CSP, tema, autenticación y gestión de tareas en producción", async (t) 
   await expect(page.locator("form").getByRole("alert")).toContainText(
     "incorrectos",
   );
+  const patches = [];
+  let simultaneous = 0,
+    maximum = 0;
+  await page.route("**/api/settings", async (route) => {
+    const request = route.request();
+    if (request.method() !== "PATCH") return route.continue();
+    patches.push(request.postDataJSON());
+    simultaneous++;
+    maximum = Math.max(maximum, simultaneous);
+    try {
+      const response = await route.fetch();
+      await route.fulfill({ response });
+    } finally {
+      simultaneous--;
+    }
+  });
   for (const i of [1, 2]) {
     const name = "UsuarioPrueba" + i;
     await user.fill(name);
     await pass.fill(password);
     await page.getByRole("button", { name: "Ingresar" }).click();
     await expect(page.getByRole("status")).toHaveText(name);
-    expect(
-      await page.evaluate(() => Object.keys(localStorage).sort().reverse()),
-    ).toEqual([
-      "cortassa.theme",
-      ...(i === 2 ? ["cortassa.size.Pendiente", "cortassa.listSize"] : []),
-    ]);
+    expect(await page.evaluate(() => Object.keys(localStorage))).toEqual([]);
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(
+      page.getByRole("heading", { name: "Mis tareas", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel("Ordenar")).toHaveValue("createdAt-desc");
     if (i === 1) {
       await expect(page.getByText("Todavía no hay tareas.")).toBeVisible();
       const click = (name) =>
@@ -155,7 +171,7 @@ test("CSP, tema, autenticación y gestión de tareas en producción", async (t) 
       await click("Página siguiente");
       await click("Eliminar Stock final");
       await click("Eliminar");
-      await expect(page.locator("nav")).toContainText("1–5 de 5");
+      await expect(page.locator(".pager")).toContainText("1–5 de 5");
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
@@ -220,6 +236,7 @@ test("CSP, tema, autenticación y gestión de tareas en producción", async (t) 
       await processColumn
         .locator("li")
         .dragTo(page.locator('.column[aria-label="Completada"]'), {
+          targetPosition: { x: 60, y: 25 },
           timeout: 5000,
         });
       await click("Cancelar");
@@ -258,7 +275,16 @@ test("CSP, tema, autenticación y gestión de tareas en producción", async (t) 
             q.get("title") === "cafe",
         ),
       ).toBe(true);
+      await toggle.click();
+      await click("Tablero");
       await click("Cerrar sesión");
+      expect(maximum).toBe(1);
+      expect(patches).toContainEqual({ theme: "dark" });
+      expect(patches).toContainEqual({ defaultView: "board" });
+      expect(patches).toContainEqual({ columns: { Pendiente: 5 } });
+      expect(patches).toContainEqual({ pageSize: 5 });
+      for (const patch of patches)
+        expect(JSON.stringify(patch)).not.toMatch(/"title"|"page"|cafe/);
       await page.setViewportSize({ width: 1280, height: 800 });
     } else {
       await expect(page.getByText("Todavía no hay tareas.")).toBeVisible();
@@ -269,6 +295,28 @@ test("CSP, tema, autenticación y gestión de tareas en producción", async (t) 
       page.locator("main > :not(footer)").getByText(name),
     ).toHaveCount(0);
   }
+  await user.fill("UsuarioPrueba1");
+  await pass.fill(password);
+  await pass.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: "Tablero", exact: true }),
+  ).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Buscar tareas")).toHaveValue("");
+  await expect(page.getByLabel("Ordenar")).toHaveValue("priority-desc");
+  await expect(page.locator(".column")).toHaveCount(2);
+  await expect(
+    page.locator('.column[aria-label="Pendiente"] select'),
+  ).toHaveValue("5");
+  await page.locator(".controls summary").click();
+  for (const name of ["Pendiente", "En proceso", "Alta", "Media"])
+    await expect(
+      page.getByRole("checkbox", { name, exact: true }),
+    ).toBeChecked();
+  await page.getByRole("button", { name: "Volver a lista" }).click();
+  await expect(page.locator("nav select")).toHaveValue("5");
+  await expect(page.locator(".pager")).toContainText("1–5");
+  await page.getByRole("button", { name: "Cerrar sesión" }).click();
   await page.goto(origin + "/api/docs");
   await expect(page.locator(".swagger-ui .info")).toBeVisible();
   expect(violations).toEqual([]);

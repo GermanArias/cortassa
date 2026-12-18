@@ -5,6 +5,8 @@ export type Task = {
   id: number;
   title: string;
   readonly createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
   priority: Priority;
   status: (typeof states)[number];
   comment?: string;
@@ -36,11 +38,44 @@ export type Change =
       priority?: Priority;
       comment?: string;
     };
+export type CatalogItem = {
+  id: number;
+  code: string;
+  name: string;
+  displayOrder: number;
+};
+export type Settings = {
+  theme: "light" | "dark";
+  defaultView: "list" | "board";
+  pageSize: number;
+  sortBy: "createdAt" | "priority";
+  sortOrder: "asc" | "desc";
+  filters: { statuses: Task["status"][]; priorities: Priority[] };
+  columns: Record<Task["status"], number>;
+};
+export type SettingsPatch = Partial<Omit<Settings, "filters" | "columns">> & {
+  filters?: Partial<Settings["filters"]>;
+  columns?: Partial<Settings["columns"]>;
+};
+export type TaskQuery = {
+  status?: Task["status"][];
+  priority?: Priority[];
+  title?: string[];
+  page: number;
+  pageSize: number;
+  sortBy: Settings["sortBy"];
+  order: Settings["sortOrder"];
+};
 export interface Repository {
-  list(owner: string): Task[];
-  create(owner: string, title: string, priority: Priority): Task;
-  get(owner: string, id: number): Task;
-  remove(owner: string, id: number): void;
+  list(owner: number, query: TaskQuery): TaskPage;
+  create(owner: number, title: string, priority: Priority): Task;
+  update(
+    owner: number,
+    id: number,
+    change: Change,
+    validate: (current: Task, change: Change) => void,
+  ): Task;
+  remove(owner: number, id: number): void;
 }
 export class ApiError extends Error {
   constructor(

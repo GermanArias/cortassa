@@ -95,6 +95,9 @@ test("Accesibilidad y recuperación", async (t) => {
   await expect(button("Completar")).toBeVisible();
   await add("Reponer stock de fragancias");
   await audit("lista");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await audit("lista-desktop");
+  await page.setViewportSize({ width: 375, height: 812 });
   await button("Tablero").click();
   await expect(button("Iniciar")).toBeVisible();
   await button("Modo oscuro").click();
@@ -103,6 +106,10 @@ test("Accesibilidad y recuperación", async (t) => {
   await button("Modo oscuro").click();
   await expect(button("Completar")).toBeVisible();
   await audit("desktop");
+  await button("Modo oscuro").click();
+  await expect(page.locator("main")).toHaveAttribute("data-theme", "dark");
+  await audit("desktop-dark");
+  await button("Modo oscuro").click();
   await page.setViewportSize({ width: 320, height: 680 });
   await toggle.click();
   await expect(readme.locator("article")).toBeVisible();

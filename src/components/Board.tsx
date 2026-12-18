@@ -1,9 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { states, type Task } from "@/Contract";
+import { usePreferences } from "@/hooks/useProfile";
+import { states as transitions, type Task } from "@/Contract";
 import type { Filters, Status, tasksApi } from "@/lib/tasks-api";
 import { Pagination } from "./Pagination";
 type Props = {
+  report: (status: Status, count: number | undefined) => void;
   api: ReturnType<typeof tasksApi>;
   filters: Filters;
   busy: boolean;
@@ -22,6 +24,7 @@ export function Board(props: Props) {
     media.addEventListener("change", resize);
     return () => media.removeEventListener("change", resize);
   }, []);
+  const { states } = usePreferences();
   const visible = states.filter(
     (s) => !props.filters.statuses.length || props.filters.statuses.includes(s),
   );
@@ -66,20 +69,15 @@ function Column({
   advance,
   drag,
   setDrag,
+  report,
 }: Props & {
   status: Status;
   visible: boolean;
   drag?: Task;
   setDrag: (task?: Task) => void;
 }) {
-  const key = "cortassa.size." + status;
-  const [size, setSize] = useState(() => {
-    try {
-      const n = Number(localStorage.getItem(key));
-      if ([5, 10, 20].includes(n)) return n;
-    } catch {}
-    return 10;
-  });
+  const { settings, save } = usePreferences();
+  const size = settings.columns[status];
   const [page, setPage] = useState(1);
   const query = useQuery({
     queryKey: ["column", status, filters, page, size],
@@ -88,13 +86,21 @@ function Column({
       api.list(page, size, { ...filters, statuses: [status] }, signal),
   });
   const data = query.data;
+  const count =
+    visible && !query.isError ? data?.pagination.totalItems : undefined;
+  useEffect(() => {
+    report(status, count);
+    return () => report(status, undefined);
+  }, [status, count, report]);
   const last = Math.max(1, data?.pagination.totalPages ?? page);
   useEffect(() => {
     if (page > last) setPage(last);
   }, [last, page]);
   if (!visible) return null;
   const allowed =
-    !busy && drag && states[states.indexOf(drag.status) + 1] === status;
+    !busy &&
+    drag &&
+    transitions[transitions.indexOf(drag.status) + 1] === status;
   return (
     <section
       aria-label={status}
@@ -147,10 +153,7 @@ function Column({
             busy={busy || query.isFetching}
             onChange={(n, s) => {
               setPage(n);
-              setSize(s);
-              try {
-                localStorage.setItem(key, String(s));
-              } catch {}
+              if (s !== size) save({ columns: { [status]: s } });
             }}
           />
         </>

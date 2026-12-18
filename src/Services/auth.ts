@@ -1,7 +1,8 @@
 import { scrypt, timingSafeEqual } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { ApiError } from "@/Contract";
-const users = ["UsuarioPrueba1", "UsuarioPrueba2"];
+import { activeUser } from "@/RepositorySQLite/users";
+const dummyHash = "0".repeat(32) + ":" + "0".repeat(128);
 const issuer = "cortassa",
   audience = "tasks";
 const denied = () =>
@@ -19,10 +20,8 @@ export async function login({
   username: string;
   password: string;
 }) {
-  const index = users.indexOf(username);
-  const stored = process.env[index === 1 ? "USER_2_HASH" : "USER_1_HASH"];
-  if (!stored || !/^[a-f0-9]{32}:[a-f0-9]{128}$/.test(stored))
-    throw new Error("Falta configurar usuarios");
+  const user = activeUser(username);
+  const stored = user?.passwordHash ?? dummyHash;
   const [salt, hash] = stored.split(":");
   if (active >= 2) throw new ApiError(400, "Reintentá en unos segundos");
   active++;
@@ -36,7 +35,7 @@ export async function login({
         (error, result) => (error ? reject(error) : resolve(result)),
       ),
     );
-    if (!timingSafeEqual(derived, Buffer.from(hash, "hex")) || index < 0)
+    if (!timingSafeEqual(derived, Buffer.from(hash, "hex")) || !user)
       throw denied();
     const token = await new SignJWT({})
       .setProtectedHeader({ alg: "HS256" })
@@ -64,7 +63,10 @@ export async function authenticate(req: Request) {
       algorithms: ["HS256"],
       requiredClaims: ["exp", "sub", "iat"],
     });
-    if (payload.sub && users.includes(payload.sub)) return payload.sub;
+    if (payload.sub) {
+      const user = activeUser(payload.sub);
+      if (user) return user.id;
+    }
   } catch {}
   throw denied();
 }

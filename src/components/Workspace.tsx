@@ -2,7 +2,7 @@ import { Board } from "./Board";
 import { Controls } from "./Controls";
 import { defaults } from "@/lib/tasks-api";
 import type { Task } from "@/Contract";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Plus,
@@ -11,14 +11,22 @@ import {
   Pencil,
   CalendarDays,
   LogOut,
+  Columns3,
+  List,
 } from "lucide-react";
 import type { Session } from "@/lib/auth";
-import { states } from "@/Contract";
+import { usePreferences } from "@/hooks/useProfile";
 import { TaskError, type Action } from "@/lib/tasks-api";
 import { useTasks } from "@/hooks/useTasks";
 import { TaskDialog } from "./TaskDialog";
 import { Pagination } from "./Pagination";
-type Props = { session: Session; logout: (expired: boolean) => void };
+type Props = {
+  saving: boolean;
+  saveError: boolean;
+  retry: () => void;
+  session: Session;
+  logout: (expired: boolean) => void;
+};
 export default function Workspace(props: Props) {
   const [client] = useState(
     () =>
@@ -41,7 +49,8 @@ const date = new Intl.DateTimeFormat("es-AR", {
   dateStyle: "medium",
   timeStyle: "short",
 });
-function TaskList({ session, logout }: Props) {
+function TaskList({ session, logout, saving, saveError, retry }: Props) {
+  const { states } = usePreferences();
   const {
     list,
     counts,
@@ -100,10 +109,24 @@ function TaskList({ session, logout }: Props) {
     notify("");
     open(action);
   }
-  const total = counts.every((c) => c.isSuccess)
-    ? counts.reduce((n, c) => n + (c.data ?? 0), 0)
+  const [columnCounts, setColumnCounts] = useState<
+    Partial<Record<Task["status"], number>>
+  >({});
+  const report = useCallback(
+    (state: Task["status"], count: number | undefined) =>
+      setColumnCounts((prev) =>
+        prev[state] === count ? prev : { ...prev, [state]: count },
+      ),
+    [],
+  );
+  const totals = states.map((state, i) =>
+    board ? columnCounts[state] : counts[i].data,
+  );
+  const total = totals.every((n) => n !== undefined)
+    ? totals.reduce((a, b) => a + b, 0)
     : undefined;
-  const percent = total ? Math.round((100 * (counts[2].data ?? 0)) / total) : 0;
+  const done = totals[states.indexOf("Completada")] ?? 0;
+  const percent = total ? Math.round((100 * done) / total) : 0;
   const data = list.data;
   function card(task: Task) {
     return (
@@ -121,7 +144,7 @@ function TaskList({ session, logout }: Props) {
         </time>
         <div className="taskValue">
           <small>Estado</small>
-          <span>{task.status}</span>
+          <span data-state={task.status}>{task.status}</span>
         </div>
         <div className="taskValue">
           <small>Prioridad</small>
@@ -182,51 +205,49 @@ function TaskList({ session, logout }: Props) {
   return (
     <section className="workspace">
       <header>
+        <nav className="views" aria-label="Vistas">
+          <span aria-current="page">{board ? "Tablero" : "Mis tareas"}</span>{" "}
+          <button
+            aria-label={board ? "Volver a lista" : "Tablero"}
+            className="switchView"
+            disabled={busy}
+            onClick={() => {
+              show(null);
+              setBoard(!board);
+            }}
+          >
+            {board ? <List /> : <Columns3 />}
+            <span>{board ? "Volver a lista" : "Tablero"}</span>
+          </button>
+        </nav>
         <div className="brand" role="img" aria-label="Cortassa Perfumerías" />
-        <span role="status">{session.username}</span>
-        <button onClick={() => logout(false)} aria-label="Cerrar sesión">
+        <span className="accountName" role="status">
+          {session.username}
+        </span>
+        <button
+          disabled={saving}
+          onClick={() => logout(false)}
+          aria-label="Cerrar sesión"
+        >
           <LogOut />
           <span>Cerrar sesión</span>
         </button>
       </header>
-      <div className="toolbar">
+      {saveError && (
+        <p role="alert">
+          No se guardaron tus preferencias.{" "}
+          <button onClick={retry}>Reintentar</button>
+        </p>
+      )}
+      <div className="hero">
         <h1>{board ? "Tablero" : "Mis tareas"}</h1>
-        <button
-          disabled={busy}
-          onClick={() => {
-            show(null);
-            setBoard(!board);
-          }}
-        >
-          {board ? "Volver a lista" : "Tablero"}
-        </button>
-        <button
-          aria-label="Actualizar"
-          disabled={busy || list.isFetching}
-          onClick={() => {
-            show(null);
-            void refresh();
-          }}
-        >
-          <RefreshCw />
-        </button>
-        <button
-          className="solid"
-          disabled={busy}
-          onClick={() => show({ kind: "create" })}
-        >
-          <Plus />
-          Nueva tarea
-        </button>
-      </div>
-      <Controls
-        value={filters}
-        busy={busy}
-        change={(next) => {
-          notify("");
-          update(next);
-        }}
-      />
+        {total !== undefined && (
+          <label className="meter">
+            {done} de {total} completadas
+            <progress value={percent} max={100} />
+          </label>
+        )}
+      </div>{" "}
       {!board && (
         <>
           <div className="metrics">
@@ -246,17 +267,40 @@ function TaskList({ session, logout }: Props) {
               </button>
             ))}
           </div>
-          {total !== undefined && (
-            <label className="meter">
-              Progreso general <progress value={percent} max={100} />
-              {percent}%
-            </label>
-          )}
           {counts.some((c) => c.isError) && (
             <p role="alert">No se pudieron actualizar los totales.</p>
           )}
         </>
       )}
+      <div className="toolbar">
+        <button
+          aria-label="Actualizar"
+          disabled={busy || list.isFetching}
+          onClick={() => {
+            show(null);
+            void refresh();
+          }}
+        >
+          <RefreshCw />
+        </button>
+        <button
+          className="solid"
+          disabled={busy}
+          onClick={() => show({ kind: "create" })}
+        >
+          <Plus />
+          Nueva tarea
+        </button>
+
+        <Controls
+          value={filters}
+          busy={busy}
+          change={(next) => {
+            notify("");
+            update(next);
+          }}
+        />
+      </div>
       <div aria-live="polite">
         {notice}
         {notice.includes("filtro") && (
@@ -273,6 +317,7 @@ function TaskList({ session, logout }: Props) {
       {!dialog && error && <p role="alert">{error}</p>}
       {board ? (
         <Board
+          report={report}
           api={api}
           filters={filters}
           busy={busy}
@@ -321,10 +366,6 @@ function TaskList({ session, logout }: Props) {
           />
         </>
       )}
-      <p>
-        Almacenamiento temporal · Las tareas pueden perderse al cambiar o
-        reiniciar la instancia.
-      </p>
       {dialog && (
         <TaskDialog
           action={dialog}

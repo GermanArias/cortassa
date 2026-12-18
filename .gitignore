@@ -6,3 +6,8 @@ next-env.d.ts
 public/swagger/
 *.log
 .vercel/
+.data/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*

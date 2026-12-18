@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "Cortassa | Tareas",
-    "version": "2.1.0",
-    "description": "Iniciá sesión y pegá token en Authorize. JWT válido por una hora. Datos por usuario e instancia, sin persistencia. JSON de hasta 4096 bytes. Solo se permite Pendiente → En proceso → Completada."
+    "version": "2.2.0",
+    "description": "Iniciá sesión y pegá token en Authorize. JWT válido por una hora. SQLite local con datos persistentes por usuario. JSON de hasta 4096 bytes. Solo se permite Pendiente → En proceso → Completada."
   },
   "security": [
     {
@@ -52,9 +52,28 @@
           "priority": {
             "type": "string",
             "enum": ["Baja", "Media", "Alta"]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "readOnly": true
+          },
+          "completedAt": {
+            "type": "string",
+            "format": "date-time",
+            "readOnly": true,
+            "nullable": true
           }
         },
-        "required": ["id", "title", "status", "createdAt", "priority"],
+        "required": [
+          "id",
+          "title",
+          "status",
+          "createdAt",
+          "priority",
+          "updatedAt",
+          "completedAt"
+        ],
         "additionalProperties": false
       },
       "TaskPage": {
@@ -108,6 +127,171 @@
           }
         },
         "required": ["items", "pagination"],
+        "additionalProperties": false
+      },
+      "CatalogItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "displayOrder": {
+            "type": "integer"
+          }
+        },
+        "required": ["id", "code", "name", "displayOrder"],
+        "additionalProperties": false
+      },
+      "SettingsPatch": {
+        "type": "object",
+        "properties": {
+          "theme": {
+            "type": "string",
+            "enum": ["light", "dark"]
+          },
+          "defaultView": {
+            "type": "string",
+            "enum": ["list", "board"]
+          },
+          "pageSize": {
+            "type": "integer",
+            "enum": [5, 10, 20]
+          },
+          "sortBy": {
+            "type": "string",
+            "enum": ["createdAt", "priority"]
+          },
+          "sortOrder": {
+            "type": "string",
+            "enum": ["asc", "desc"]
+          },
+          "filters": {
+            "type": "object",
+            "properties": {
+              "statuses": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["Pendiente", "En proceso", "Completada"]
+                },
+                "uniqueItems": true
+              },
+              "priorities": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["Baja", "Media", "Alta"]
+                },
+                "uniqueItems": true
+              }
+            },
+            "minProperties": 1,
+            "additionalProperties": false
+          },
+          "columns": {
+            "type": "object",
+            "properties": {
+              "Pendiente": {
+                "type": "integer",
+                "enum": [5, 10, 20]
+              },
+              "En proceso": {
+                "type": "integer",
+                "enum": [5, 10, 20]
+              },
+              "Completada": {
+                "type": "integer",
+                "enum": [5, 10, 20]
+              }
+            },
+            "minProperties": 1,
+            "additionalProperties": false
+          }
+        },
+        "minProperties": 1,
+        "additionalProperties": false
+      },
+      "Settings": {
+        "type": "object",
+        "properties": {
+          "theme": {
+            "type": "string",
+            "enum": ["light", "dark"]
+          },
+          "defaultView": {
+            "type": "string",
+            "enum": ["list", "board"]
+          },
+          "pageSize": {
+            "type": "integer",
+            "enum": [5, 10, 20]
+          },
+          "sortBy": {
+            "type": "string",
+            "enum": ["createdAt", "priority"]
+          },
+          "sortOrder": {
+            "type": "string",
+            "enum": ["asc", "desc"]
+          },
+          "filters": {
+            "type": "object",
+            "properties": {
+              "statuses": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["Pendiente", "En proceso", "Completada"]
+                },
+                "uniqueItems": true
+              },
+              "priorities": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["Baja", "Media", "Alta"]
+                },
+                "uniqueItems": true
+              }
+            },
+            "required": ["statuses", "priorities"],
+            "additionalProperties": false
+          },
+          "columns": {
+            "type": "object",
+            "properties": {
+              "Pendiente": {
+                "type": "integer",
+                "enum": [5, 10, 20]
+              },
+              "En proceso": {
+                "type": "integer",
+                "enum": [5, 10, 20]
+              },
+              "Completada": {
+                "type": "integer",
+                "enum": [5, 10, 20]
+              }
+            },
+            "required": ["Pendiente", "En proceso", "Completada"],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "theme",
+          "defaultView",
+          "pageSize",
+          "sortBy",
+          "sortOrder",
+          "filters",
+          "columns"
+        ],
         "additionalProperties": false
       }
     },
@@ -164,7 +348,7 @@
         }
       },
       "E404": {
-        "description": "Tarea inexistente en esta instancia",
+        "description": "Tarea inexistente o eliminada",
         "content": {
           "application/json": {
             "schema": {
@@ -258,7 +442,9 @@
                       "createdAt": "2026-12-16T15:30:00.000Z",
                       "priority": "Media",
                       "title": "Revisar informe",
-                      "status": "Pendiente"
+                      "status": "Pendiente",
+                      "updatedAt": "2026-12-16T15:30:00.000Z",
+                      "completedAt": null
                     }
                   ],
                   "pagination": {
@@ -549,7 +735,7 @@
         "description": "En tareas abiertas se puede cambiar el título (5 a 100 caracteres tras trim), la prioridad o ambos, con o sin avance válido. Al pasar a Completada se admite un comentario. Una vez completada solo se acepta comment sin otros campos (hasta 100 caracteres tras trim, vacío lo elimina). Todo cambio es atómico."
       },
       "delete": {
-        "summary": "Eliminar tarea propia",
+        "summary": "Eliminar tarea propia mediante baja lógica",
         "responses": {
           "204": {
             "description": "Eliminada sin cuerpo"
@@ -565,6 +751,113 @@
           },
           "404": {
             "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/settings": {
+      "get": {
+        "summary": "Obtener mis preferencias",
+        "responses": {
+          "200": {
+            "description": "Correcto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          }
+        }
+      },
+      "patch": {
+        "summary": "Guardar cambios parciales de preferencias",
+        "description": "Se conservan los campos omitidos. Una lista vacía quita el filtro. La búsqueda y la página actual no se almacenan.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsPatch"
+              },
+              "example": {
+                "theme": "dark",
+                "filters": {
+                  "priorities": ["Alta"]
+                },
+                "columns": {
+                  "Pendiente": 5
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Correcto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          }
+        }
+      }
+    },
+    "/api/catalogs/statuses": {
+      "get": {
+        "summary": "Listar estados activos en orden de presentación",
+        "responses": {
+          "200": {
+            "description": "Correcto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CatalogItem"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          }
+        }
+      }
+    },
+    "/api/catalogs/priorities": {
+      "get": {
+        "summary": "Listar prioridades activas en orden de presentación",
+        "responses": {
+          "200": {
+            "description": "Correcto",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CatalogItem"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
           }
         }
       }

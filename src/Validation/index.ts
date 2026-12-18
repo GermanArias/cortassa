@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { states, priorities } from "@/Contract";
-const text = z.string().trim().max(100);
-const title = text.min(5);
+const text = z
+  .string()
+  .trim()
+  .max(100)
+  .refine((value) => !value.includes("\u0000"));
+const title = text.min(5).refine((value) => Array.from(value).length >= 5);
 const priority = z.enum(priorities);
 export const create = z.strictObject({
   title,
@@ -55,3 +59,23 @@ export const credentials = z.strictObject({
   username: z.string().min(1).max(100),
   password: z.string().min(1).max(256),
 });
+const size = z.literal([5, 10, 20]);
+const nonEmpty = (value: object) => Object.keys(value).length > 0;
+const distinct = (values: string[]) => new Set(values).size === values.length;
+export const settingsPatch = z
+  .strictObject({
+    theme: z.enum(["light", "dark"]).optional(),
+    defaultView: z.enum(["list", "board"]).optional(),
+    pageSize: size.optional(),
+    sortBy: z.enum(["createdAt", "priority"]).optional(),
+    sortOrder: z.enum(["asc", "desc"]).optional(),
+    filters: z
+      .strictObject({
+        statuses: z.array(z.enum(states)).refine(distinct).optional(),
+        priorities: z.array(priority).refine(distinct).optional(),
+      })
+      .refine(nonEmpty)
+      .optional(),
+    columns: z.partialRecord(z.enum(states), size).refine(nonEmpty).optional(),
+  })
+  .refine(nonEmpty);

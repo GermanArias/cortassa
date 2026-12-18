@@ -63,7 +63,7 @@ export async function respond(action: () => Promise<unknown>, status = 200) {
 }
 export function authorized(
   req: Request,
-  action: (owner: string) => Promise<unknown>,
+  action: (owner: number) => Promise<unknown>,
   status = 200,
 ) {
   return respond(async () => action(await authenticate(req)), status);

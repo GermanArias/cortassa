@@ -1,3 +1,4 @@
+import "./isolated-db.mjs";
 import assert from "node:assert/strict";
 
 // Cada prueba tiene su propio servidor local y credenciales efímeras.
